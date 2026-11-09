@@ -41,6 +41,7 @@ def record_event(
     delta: int,
     *,
     project_id: int | None = None,
+    project_name: str = "",
     note: str = "",
 ) -> None:
     if not delta:
@@ -49,9 +50,13 @@ def record_event(
         StockEvent(
             user_id=user_id,
             item_id=item.id,
+            item_name=item.name or "",
+            item_mpn=item.mpn or "",
+            item_lcsc_code=item.lcsc_code or "",
             event_type=event_type,
             quantity_delta=delta,
             project_id=project_id,
+            project_name=project_name,
             note=note,
             created_at=utcnow(),
         )
@@ -141,6 +146,7 @@ def change_quantity(
     positive: str = "stock_in",
     negative: str = "adjust",
     project_id: int | None = None,
+    project_name: str = "",
     note: str = "",
 ) -> None:
     if delta == 0:
@@ -160,6 +166,7 @@ def change_quantity(
         positive if delta > 0 else negative,
         delta,
         project_id=project_id,
+        project_name=project_name,
         note=note,
     )
 
@@ -172,6 +179,7 @@ def checkout_location(
     amount: int,
     *,
     project_id: int | None = None,
+    project_name: str = "",
 ) -> None:
     if amount <= 0:
         raise StockError("出库数量需要大于 0")
@@ -181,7 +189,7 @@ def checkout_location(
     location.updated_at = utcnow()
     db.flush()
     sync_quantity(db, item)
-    record_event(db, user_id, item, "checkout", -amount, project_id=project_id, note="单格出库")
+    record_event(db, user_id, item, "checkout", -amount, project_id=project_id, project_name=project_name, note="单格出库")
 
 
 def unbox_item(db: Session, item: Item) -> None:

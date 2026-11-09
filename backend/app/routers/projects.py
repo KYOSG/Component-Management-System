@@ -463,7 +463,7 @@ def checkout(project_id: int, user: User = Depends(get_current_user), db: Sessio
         item = items.get(item_id)
         if item is None or not amount:
             continue
-        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, note="一键出库")
+        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name, note="一键出库")
     for line in linked:
         item = items.get(line.matched_item_id)
         if item is not None:
@@ -490,7 +490,7 @@ def checkout_line(
         raise HTTPException(status_code=400, detail="库存物料不存在")
     amount = line.quantity_required or 0
     if amount:
-        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, note="单行出库")
+        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name, note="单行出库")
     _patch_stock(line, item)
     db.commit()
     return line_out(line)

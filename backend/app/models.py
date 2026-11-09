@@ -98,7 +98,7 @@ class Item(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     locations: Mapped[list[ItemLocation]] = relationship(back_populates="item", cascade="all, delete-orphan")
-    events: Mapped[list[StockEvent]] = relationship(back_populates="item", cascade="all, delete-orphan")
+    events: Mapped[list[StockEvent]] = relationship(back_populates="item")
 
 
 class ItemLocation(Base):
@@ -127,14 +127,18 @@ class StockEvent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), index=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id", ondelete="SET NULL"), nullable=True, index=True)
+    item_name: Mapped[str] = mapped_column(String(255), default="")
+    item_mpn: Mapped[str] = mapped_column(String(255), default="")
+    item_lcsc_code: Mapped[str] = mapped_column(String(64), default="")
     event_type: Mapped[str] = mapped_column(String(16))
     quantity_delta: Mapped[int] = mapped_column(Integer)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    project_name: Mapped[str] = mapped_column(String(255), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
-    item: Mapped[Item] = relationship(back_populates="events")
+    item: Mapped[Item | None] = relationship(back_populates="events")
 
 
 class Project(Base):

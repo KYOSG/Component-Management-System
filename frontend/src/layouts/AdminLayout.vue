@@ -72,6 +72,10 @@ function onUserCommand(command) {
           <el-icon><TrendCharts /></el-icon>
           <span>物料统计</span>
         </el-menu-item>
+        <el-menu-item index="/consumption">
+          <el-icon><Tickets /></el-icon>
+          <span>消耗记录</span>
+        </el-menu-item>
         <el-menu-item v-if="isAdmin" index="/users">
           <el-icon><User /></el-icon>
           <span>账户管理</span>

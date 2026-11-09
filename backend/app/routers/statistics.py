@@ -109,6 +109,9 @@ def _reconstruct(db: Session, user: User, begin: date, finish: date, *, priced: 
     prices = {item.id: float(item.unit_price or 0) for item in items}
     later: dict[int, list[tuple[date, int]]] = defaultdict(list)
     for event in _events(db, user):
+        # 物料已删除的流水 item_id 为空，无法还原到某个物料，跳过
+        if event.item_id is None:
+            continue
         later[event.item_id].append((_day(event.created_at), event.quantity_delta or 0))
     item_ids = set(current) | set(later)
     values: dict[date, float] = {}

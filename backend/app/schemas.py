@@ -312,6 +312,26 @@ class StatSeries(BaseModel):
     points: list[StatPoint]
 
 
+class ConsumptionRecord(BaseModel):
+    id: int
+    item_id: int | None = None
+    item_name: str = ""
+    item_mpn: str = ""
+    item_lcsc_code: str = ""
+    quantity: int
+    project_id: int | None = None
+    project_name: str = ""
+    note: str = ""
+    created_at: datetime
+
+
+class ConsumptionPage(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    records: list[ConsumptionRecord]
+
+
 class ProjectBrief(BaseModel):
     id: int
     name: str
