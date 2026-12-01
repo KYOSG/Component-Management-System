@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Item, Project, ProjectLine, User, utcnow
-from app.schemas import AdoptOut, BulkAddOut, CheckoutOut, LineOut, ProjectBrief, ProjectOut, ProjectUpdate, ReplaceIn, StockDeltaIn
+from app.schemas import AdoptOut, BulkAddOut, CheckoutOut, CheckoutReasonIn, LineOut, ProjectBrief, ProjectOut, ProjectUpdate, ReplaceIn, StockDeltaIn
 from app.services.bom import BomError, ParsedLine, parse_upload
 from app.services.lcsc import LcscError, fetch_lcsc
 from app.services.deepseek import AiRun
@@ -25,7 +25,7 @@ from app.services.matching import apply_match, recommend_pending
 from app.services.system_config import read_settings
 from app.services.spec_config import load_catalog
 from app.services.specs import SpecCatalog, default_catalog, dump_specs, parse_params
-from app.services.stock import change_quantity, place_snapshots
+from app.services.stock import change_quantity, create_group, finalize_group, place_snapshots
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -436,7 +436,12 @@ def add_all(project_id: int, user: User = Depends(get_current_user), db: Session
 
 
 @router.post("/{project_id}/checkout", response_model=CheckoutOut)
-def checkout(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> CheckoutOut:
+def checkout(
+    project_id: int,
+    body: CheckoutReasonIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CheckoutOut:
     project = _own_project(db, user, project_id)
     lines = db.scalars(select(ProjectLine).where(ProjectLine.project_id == project.id)).all()
     totals: dict[int, int] = {}
@@ -459,11 +464,22 @@ def checkout(project_id: int, user: User = Depends(get_current_user), db: Sessio
             skipped += 1
             continue
         deducted += 1
+    group = None
     for item_id, amount in totals.items():
         item = items.get(item_id)
         if item is None or not amount:
             continue
-        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name, note="一键出库")
+        if group is None:
+            group = create_group(
+                db, user.id, "checkout_batch", reason=body.reason, note="一键出库",
+                project_id=project.id, project_name=project.name,
+            )
+        change_quantity(
+            db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name,
+            note="一键出库", reason=body.reason, group_id=group.id,
+        )
+    if group is not None:
+        finalize_group(db, group)
     for line in linked:
         item = items.get(line.matched_item_id)
         if item is not None:
@@ -476,6 +492,7 @@ def checkout(project_id: int, user: User = Depends(get_current_user), db: Sessio
 def checkout_line(
     project_id: int,
     line_id: int,
+    body: CheckoutReasonIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> LineOut:
@@ -490,7 +507,15 @@ def checkout_line(
         raise HTTPException(status_code=400, detail="库存物料不存在")
     amount = line.quantity_required or 0
     if amount:
-        change_quantity(db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name, note="单行出库")
+        group = create_group(
+            db, user.id, "checkout_line", reason=body.reason, note="单行出库",
+            project_id=project.id, project_name=project.name,
+        )
+        change_quantity(
+            db, user.id, item, -amount, negative="checkout", project_id=project.id, project_name=project.name,
+            note="单行出库", reason=body.reason, group_id=group.id,
+        )
+        finalize_group(db, group)
     _patch_stock(line, item)
     db.commit()
     return line_out(line)

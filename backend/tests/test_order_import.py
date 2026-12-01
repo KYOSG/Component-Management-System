@@ -270,7 +270,7 @@ def test_preview_then_commit_creates_and_increments(client):
         notes = db.scalars(select(StockEvent.note).where(StockEvent.item_id == created[0]["id"])).all()
     finally:
         db.close()
-    assert notes == ["订单入库 SO100"]
+    assert notes == ["新建物料"]
 
     again = client.post("/api/items/order-preview", files=files)
     assert again.status_code == 200, again.text

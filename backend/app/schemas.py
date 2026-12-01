@@ -193,9 +193,28 @@ class TransferIn(BaseModel):
         return value
 
 
+def _checkout_reason(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        raise ValueError("请填写出库原因")
+    if len(text) > 255:
+        raise ValueError("出库原因过长")
+    return text
+
+
+class CheckoutReasonIn(BaseModel):
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def reason_text(cls, value: str) -> str:
+        return _checkout_reason(value)
+
+
 class ItemCheckoutIn(BaseModel):
     location_id: int
     quantity: int
+    reason: str
 
     @field_validator("quantity")
     @classmethod
@@ -203,6 +222,11 @@ class ItemCheckoutIn(BaseModel):
         if value <= 0:
             raise ValueError("出库数量需要大于 0")
         return value
+
+    @field_validator("reason")
+    @classmethod
+    def reason_text(cls, value: str) -> str:
+        return _checkout_reason(value)
 
 
 class ItemOut(BaseModel):
@@ -312,17 +336,29 @@ class StatSeries(BaseModel):
     points: list[StatPoint]
 
 
-class ConsumptionRecord(BaseModel):
+class StockEventItem(BaseModel):
     id: int
     item_id: int | None = None
     item_name: str = ""
     item_mpn: str = ""
     item_lcsc_code: str = ""
     quantity: int
+    note: str = ""
+
+
+class ConsumptionRecord(BaseModel):
+    # kind=group 表示折叠的记录组，kind=single 表示没有组的旧事件。
+    kind: str = "single"
+    group_id: int | None = None
+    group_kind: str = ""
+    reason: str = ""
+    quantity: int
+    item_count: int = 1
     project_id: int | None = None
     project_name: str = ""
     note: str = ""
     created_at: datetime
+    items: list[StockEventItem] = Field(default_factory=list)
 
 
 class ConsumptionPage(BaseModel):
@@ -330,6 +366,24 @@ class ConsumptionPage(BaseModel):
     page: int
     page_size: int
     records: list[ConsumptionRecord]
+
+
+class OrderLogRecord(BaseModel):
+    group_id: int
+    order_no: str = ""
+    reason: str = ""
+    note: str = ""
+    item_count: int = 0
+    quantity_total: int = 0
+    created_at: datetime
+    items: list[StockEventItem] = Field(default_factory=list)
+
+
+class OrderLogPage(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    records: list[OrderLogRecord]
 
 
 class ProjectBrief(BaseModel):

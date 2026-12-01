@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
-from app.models import StockEvent, User
-from app.schemas import ConsumptionPage, ConsumptionRecord
+from app.models import StockEvent, StockEventGroup, User
+from app.schemas import ConsumptionPage, ConsumptionRecord, StockEventItem
 
 router = APIRouter(prefix="/api/consumption", tags=["consumption"])
 
@@ -19,6 +19,18 @@ CST = timezone(timedelta(hours=8))
 def _contains(column, text: str):
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return column.like(f"%{escaped}%", escape="\\")
+
+
+def _event_item(event: StockEvent) -> StockEventItem:
+    return StockEventItem(
+        id=event.id,
+        item_id=event.item_id,
+        item_name=event.item_name or "",
+        item_mpn=event.item_mpn or "",
+        item_lcsc_code=event.item_lcsc_code or "",
+        quantity=-(event.quantity_delta or 0),
+        note=event.note or "",
+    )
 
 
 @router.get("", response_model=ConsumptionPage)
@@ -53,32 +65,82 @@ def list_consumption(
                 _contains(StockEvent.item_mpn, keyword),
                 _contains(StockEvent.item_lcsc_code, keyword),
                 _contains(StockEvent.project_name, keyword),
+                _contains(StockEvent.reason, keyword),
             )
         )
 
-    total = db.scalar(select(func.count()).select_from(StockEvent).where(*filters)) or 0
-    rows = list(
-        db.scalars(
-            select(StockEvent)
+    # 以组为单位聚合：同一组折叠成一条记录；没有组的旧事件各自成一条。
+    record_key = func.coalesce(StockEvent.group_id, -StockEvent.id)
+    key_rows = list(
+        db.execute(
+            select(record_key.label("rk"), func.max(StockEvent.created_at).label("latest"))
             .where(*filters)
-            .order_by(StockEvent.created_at.desc(), StockEvent.id.desc())
+            .group_by(record_key)
+            .order_by(func.max(StockEvent.created_at).desc(), func.max(StockEvent.id).desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).all()
     )
-    records = [
-        ConsumptionRecord(
-            id=row.id,
-            item_id=row.item_id,
-            item_name=row.item_name or "",
-            item_mpn=row.item_mpn or "",
-            item_lcsc_code=row.item_lcsc_code or "",
-            quantity=-(row.quantity_delta or 0),
-            project_id=row.project_id,
-            project_name=row.project_name or "",
-            note=row.note or "",
-            created_at=row.created_at,
-        )
-        for row in rows
-    ]
+    total = db.scalar(
+        select(func.count(func.distinct(record_key))).select_from(StockEvent).where(*filters)
+    ) or 0
+
+    group_ids = [int(row.rk) for row in key_rows if row.rk is not None and row.rk > 0]
+    groups = {
+        group.id: group
+        for group in db.scalars(select(StockEventGroup).where(StockEventGroup.id.in_(group_ids))).all()
+    } if group_ids else {}
+
+    events = list(
+        db.scalars(
+            select(StockEvent)
+            .where(*filters, record_key.in_([row.rk for row in key_rows]))
+            .order_by(StockEvent.id)
+        ).all()
+    ) if key_rows else []
+    by_key: dict[int, list[StockEvent]] = {}
+    for event in events:
+        key = event.group_id if event.group_id is not None else -event.id
+        by_key.setdefault(key, []).append(event)
+
+    records: list[ConsumptionRecord] = []
+    for row in key_rows:
+        key = int(row.rk)
+        bucket = by_key.get(key, [])
+        quantity = sum(-(event.quantity_delta or 0) for event in bucket)
+        created_at = max((event.created_at for event in bucket), default=row.latest)
+        group = groups.get(key) if key > 0 else None
+        if group is not None:
+            records.append(
+                ConsumptionRecord(
+                    kind="group",
+                    group_id=group.id,
+                    group_kind=group.kind,
+                    reason=group.reason or "",
+                    quantity=quantity,
+                    item_count=len(bucket),
+                    project_id=group.project_id,
+                    project_name=group.project_name or "",
+                    note=group.note or "",
+                    created_at=created_at,
+                    items=[_event_item(event) for event in bucket],
+                )
+            )
+        else:
+            event = bucket[0]
+            records.append(
+                ConsumptionRecord(
+                    kind="single",
+                    group_id=None,
+                    group_kind="",
+                    reason=event.reason or "",
+                    quantity=quantity,
+                    item_count=1,
+                    project_id=event.project_id,
+                    project_name=event.project_name or "",
+                    note=event.note or "",
+                    created_at=created_at,
+                    items=[_event_item(event)],
+                )
+            )
     return ConsumptionPage(total=total, page=page, page_size=page_size, records=records)

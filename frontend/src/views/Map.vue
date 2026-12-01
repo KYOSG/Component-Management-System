@@ -8,6 +8,9 @@ import { catalogState, filledSpecs, loadCatalog } from '../specCatalog'
 import ItemDrawer from '../components/ItemDrawer.vue'
 import ReelBoxPanel from '../components/ReelBoxPanel.vue'
 import TransferDialog from '../components/TransferDialog.vue'
+import CheckoutReasonDialog from '../components/CheckoutReasonDialog.vue'
+
+const reasonDialog = ref(null)
 
 const route = useRoute()
 const loading = ref(false)
@@ -349,8 +352,13 @@ async function checkoutPlace() {
     ElMessage.warning('出库数量超过该位置的库存')
     return
   }
+  const reason = await reasonDialog.value.open({
+    title: '出库',
+    tip: `将出库「${itemLabel(place.item)}」${amount} 个`,
+  })
+  if (!reason) return
   try {
-    await http.post(`/items/${place.item.id}/checkout`, { location_id: place.locationId, quantity: amount })
+    await http.post(`/items/${place.item.id}/checkout`, { location_id: place.locationId, quantity: amount, reason })
     ElMessage.success('已出库')
     detailVisible.value = false
     await load()
@@ -628,5 +636,6 @@ onMounted(async () => {
 
     <ItemDrawer v-model="drawer" :item="editing" :draft="draft" :boxes="mapData.boxes" @saved="load" />
     <TransferDialog v-model="transferVisible" :source="transferSource" :boxes="mapData.boxes" @saved="load" />
+    <CheckoutReasonDialog ref="reasonDialog" />
   </div>
 </template>

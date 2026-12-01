@@ -12,6 +12,12 @@ const filters = reactive({
   q: '',
 })
 
+const KIND_LABELS = {
+  checkout_batch: '一键出库',
+  checkout_line: '单行出库',
+  checkout_cell: '单格出库',
+}
+
 function pad(number) {
   return String(number).padStart(2, '0')
 }
@@ -24,15 +30,25 @@ function formatTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-function itemTitle(row) {
-  return row.item_mpn || row.item_name || row.item_lcsc_code || '—'
+function kindLabel(row) {
+  if (row.kind !== 'group') return '出库'
+  return KIND_LABELS[row.group_kind] || '出库'
 }
 
-function itemSub(row) {
+function itemTitle(item) {
+  return item.item_mpn || item.item_name || item.item_lcsc_code || '—'
+}
+
+function itemSub(item) {
   const parts = []
-  if (row.item_mpn && row.item_name) parts.push(row.item_name)
-  if (row.item_lcsc_code) parts.push(row.item_lcsc_code)
+  if (item.item_mpn && item.item_name) parts.push(item.item_name)
+  if (item.item_lcsc_code) parts.push(item.item_lcsc_code)
   return parts.join(' · ')
+}
+
+// 单条（非组）记录直接展示唯一物料；组记录在展开行里展示物料列表
+function singleItem(row) {
+  return row.items && row.items.length ? row.items[0] : null
 }
 
 async function load() {
@@ -64,6 +80,10 @@ function reset() {
   search()
 }
 
+function rowKey(row) {
+  return row.kind === 'group' ? `g${row.group_id}` : `s${row.items[0]?.id}`
+}
+
 onMounted(load)
 </script>
 
@@ -83,7 +103,7 @@ onMounted(load)
         v-model="filters.q"
         class="search-input"
         clearable
-        placeholder="搜索型号、名称、编号或 BOM"
+        placeholder="搜索型号、名称、编号、BOM 或原因"
         @keyup.enter="search"
         @clear="search"
       />
@@ -93,25 +113,62 @@ onMounted(load)
     <div class="toolbar">
       <span class="muted">共 {{ total }} 条出库记录</span>
     </div>
-    <el-table v-loading="loading" :data="rows" row-key="id" table-layout="auto">
+    <el-table v-loading="loading" :data="rows" :row-key="rowKey" table-layout="auto">
+      <el-table-column type="expand">
+        <template #default="{ row }">
+          <div class="expand-box">
+            <el-table :data="row.items" size="small" :show-header="true">
+              <el-table-column label="物料" min-width="220">
+                <template #default="scope">
+                  <div>
+                    <strong>{{ itemTitle(scope.row) }}</strong>
+                    <el-tag v-if="scope.row.item_id == null" size="small" type="info" effect="plain" class="gone-tag">已删除</el-tag>
+                  </div>
+                  <div v-if="itemSub(scope.row)" class="muted small">{{ itemSub(scope.row) }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="数量" align="center" width="100">
+                <template #default="scope"><span class="qty">{{ scope.row.quantity }}</span></template>
+              </el-table-column>
+              <el-table-column label="备注" min-width="120">
+                <template #default="scope">{{ scope.row.note || '—' }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column label="出库时间" align="center" header-align="center" min-width="180">
         <template #default="{ row }">
           <span class="mono">{{ formatTime(row.created_at) }}</span>
         </template>
       </el-table-column>
+      <el-table-column label="类型" align="center" header-align="center" width="110">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.kind === 'group' ? 'warning' : 'info'" effect="plain">{{ kindLabel(row) }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="物料" align="center" header-align="center" min-width="220">
         <template #default="{ row }">
-          <div>
-            <strong>{{ itemTitle(row) }}</strong>
-            <el-tag v-if="row.item_id == null" size="small" type="info" effect="plain" class="gone-tag">已删除</el-tag>
-          </div>
-          <div v-if="itemSub(row)" class="muted small">{{ itemSub(row) }}</div>
+          <template v-if="row.kind === 'group'">
+            <span>共 {{ row.item_count }} 种物料</span>
+          </template>
+          <template v-else-if="singleItem(row)">
+            <div>
+              <strong>{{ itemTitle(singleItem(row)) }}</strong>
+              <el-tag v-if="singleItem(row).item_id == null" size="small" type="info" effect="plain" class="gone-tag">已删除</el-tag>
+            </div>
+            <div v-if="itemSub(singleItem(row))" class="muted small">{{ itemSub(singleItem(row)) }}</div>
+          </template>
+          <span v-else>—</span>
         </template>
       </el-table-column>
       <el-table-column label="出库数量" align="center" header-align="center">
         <template #default="{ row }">
           <span class="qty">{{ row.quantity }}</span>
         </template>
+      </el-table-column>
+      <el-table-column label="原因" align="center" header-align="center" min-width="120">
+        <template #default="{ row }">{{ row.reason || '—' }}</template>
       </el-table-column>
       <el-table-column label="来源" align="center" header-align="center" min-width="160">
         <template #default="{ row }">
@@ -121,9 +178,6 @@ onMounted(load)
           </template>
           <span v-else class="muted">手动出库</span>
         </template>
-      </el-table-column>
-      <el-table-column label="备注" align="center" header-align="center" min-width="120">
-        <template #default="{ row }">{{ row.note || '—' }}</template>
       </el-table-column>
       <template #empty>
         <el-empty description="还没有出库记录" />
@@ -166,6 +220,10 @@ onMounted(load)
 
 .gone-tag {
   margin-left: 6px;
+}
+
+.expand-box {
+  padding: 8px 32px;
 }
 
 .table-pager {

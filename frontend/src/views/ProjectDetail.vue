@@ -6,6 +6,9 @@ import http, { reportRequestError } from '../api'
 import { FORMAT_LABEL, MATCH_STATUS, formatDate } from '../format'
 import CompareDialog from '../components/CompareDialog.vue'
 import ItemDrawer from '../components/ItemDrawer.vue'
+import CheckoutReasonDialog from '../components/CheckoutReasonDialog.vue'
+
+const reasonDialog = ref(null)
 
 const route = useRoute()
 const router = useRouter()
@@ -212,13 +215,13 @@ async function addAll() {
 
 async function checkoutLine(row) {
   const name = row.mpn || row.lcsc_code || row.value || '该物料'
+  const reason = await reasonDialog.value.open({
+    title: '单行出库',
+    tip: `出库 ${row.quantity_required} 个「${name}」，会计入消耗统计。`,
+  })
+  if (!reason) return
   try {
-    await ElMessageBox.confirm(`出库 ${row.quantity_required} 个「${name}」？会计入消耗统计。`, '出库', { type: 'warning' })
-  } catch {
-    return
-  }
-  try {
-    const { data } = await http.post(`/projects/${route.params.id}/lines/${row.id}/checkout`)
+    const { data } = await http.post(`/projects/${route.params.id}/lines/${row.id}/checkout`, { reason })
     applyLine(data)
     ElMessage.success('已出库')
   } catch (error) {
@@ -227,14 +230,15 @@ async function checkoutLine(row) {
 }
 
 async function checkout() {
-  try {
-    await ElMessageBox.confirm('将按需求数量扣减已匹配物料的库存，库存可以为负数，会计入消耗统计。未入库的行和还没点“使用替换器件”确认的替换建议会跳过。可以重复执行，每执行一次就再扣一次。', '一键出库', { type: 'warning' })
-  } catch {
-    return
-  }
+  const reason = await reasonDialog.value.open({
+    title: '一键出库',
+    tip: '将按需求数量扣减已匹配物料的库存，库存可以为负数，会计入消耗统计。可以重复执行，每执行一次就再扣一次。',
+    warning: '以下明细会被跳过、不扣库存：\n• 没有匹配到库中物料的行\n• 替换建议还没点“使用替换器件”确认的行\n• 匹配的物料已被删除的行',
+  })
+  if (!reason) return
   stopRecommend()
   try {
-    const { data } = await http.post(`/projects/${route.params.id}/checkout`)
+    const { data } = await http.post(`/projects/${route.params.id}/checkout`, { reason })
     ElMessage.success(`已出库 ${data.deducted} 行，跳过 ${data.skipped} 行`)
     await load()
   } catch (error) {
@@ -403,6 +407,7 @@ onBeforeUnmount(() => {
       :item="compareItem"
       @replaced="applyLine"
     />
+    <CheckoutReasonDialog ref="reasonDialog" />
   </div>
 </template>
 

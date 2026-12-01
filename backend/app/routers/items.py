@@ -7,12 +7,12 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
-from app.models import Item, ItemLocation, ProjectLine, User, utcnow
+from app.models import Item, ItemLocation, ProjectLine, StockEvent, StockEventGroup, User, utcnow
 from app.schemas import (
     ItemCheckoutIn,
     ItemIn,
@@ -26,8 +26,11 @@ from app.schemas import (
     OrderCommitIn,
     OrderCommitOut,
     OrderLineOut,
+    OrderLogPage,
+    OrderLogRecord,
     OrderPreviewOut,
     SearchHint,
+    StockEventItem,
 )
 from app.services.images import assign_image, delete_item_image, display_image_url
 from app.services.lcsc import LcscError, fetch_lcsc
@@ -39,6 +42,8 @@ from app.services.specs import SpecCatalog, SpecValidationError, dump_specs, loa
 from app.services.stock import (
     StockError,
     checkout_location,
+    create_group,
+    finalize_group,
     is_low_stock,
     line_value,
     location_views,
@@ -362,6 +367,68 @@ def commit_order(
     )
 
 
+@router.get("/order-logs", response_model=OrderLogPage)
+def list_order_logs(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    q: str = "",
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderLogPage:
+    filters = [StockEventGroup.user_id == user.id, StockEventGroup.kind == "order_import"]
+    keyword = q.strip()
+    if keyword:
+        escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        filters.append(
+            or_(
+                StockEventGroup.order_no.like(f"%{escaped}%", escape="\\"),
+                StockEventGroup.reason.like(f"%{escaped}%", escape="\\"),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(StockEventGroup).where(*filters)) or 0
+    groups = list(
+        db.scalars(
+            select(StockEventGroup)
+            .where(*filters)
+            .order_by(StockEventGroup.created_at.desc(), StockEventGroup.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+    )
+    records = [_order_log_record(db, group) for group in groups]
+    return OrderLogPage(total=total, page=page, page_size=page_size, records=records)
+
+
+def _order_log_record(db: Session, group: StockEventGroup) -> OrderLogRecord:
+    events = list(
+        db.scalars(
+            select(StockEvent).where(StockEvent.group_id == group.id).order_by(StockEvent.id)
+        ).all()
+    )
+    return OrderLogRecord(
+        group_id=group.id,
+        order_no=group.order_no or "",
+        reason=group.reason or "",
+        note=group.note or "",
+        item_count=group.item_count or 0,
+        quantity_total=group.quantity_total or 0,
+        created_at=group.created_at,
+        items=[_event_item(event) for event in events],
+    )
+
+
+def _event_item(event: StockEvent) -> StockEventItem:
+    return StockEventItem(
+        id=event.id,
+        item_id=event.item_id,
+        item_name=event.item_name or "",
+        item_mpn=event.item_mpn or "",
+        item_lcsc_code=event.item_lcsc_code or "",
+        quantity=event.quantity_delta or 0,
+        note=event.note or "",
+    )
+
+
 @router.get("/lcsc-refresh/status", response_model=LcscRefreshStatusOut)
 def lcsc_refresh_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> LcscRefreshStatusOut:
     return LcscRefreshStatusOut(**refresh_counts(db, user.id))
@@ -528,10 +595,14 @@ def checkout_item(
     location = db.get(ItemLocation, body.location_id)
     if location is None or location.item_id != item.id or location.user_id != user.id:
         raise HTTPException(status_code=404, detail="存放位置不存在")
+    group = create_group(db, user.id, "checkout_cell", reason=body.reason)
     try:
-        checkout_location(db, user.id, item, location, body.quantity)
+        checkout_location(
+            db, user.id, item, location, body.quantity, reason=body.reason, group_id=group.id, note="单格出库"
+        )
     except StockError as exc:
         raise_stock(exc)
+    finalize_group(db, group)
     db.commit()
     db.refresh(item)
     return present_item(db, item, load_catalog(db, user.id))

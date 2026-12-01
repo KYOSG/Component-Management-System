@@ -175,9 +175,9 @@ def test_suggested_lines_are_not_checked_out(client, monkeypatch):
     line = next(row for row in imported.json()["lines"] if row["category"] == "电容")
     _set_line(line["id"], "suggested", cap.json()["id"])
 
-    single = client.post(f"/api/projects/{project_id}/lines/{line['id']}/checkout")
+    single = client.post(f"/api/projects/{project_id}/lines/{line['id']}/checkout", json={"reason": "项目使用"})
     assert single.status_code == 400
-    bulk = client.post(f"/api/projects/{project_id}/checkout")
+    bulk = client.post(f"/api/projects/{project_id}/checkout", json={"reason": "项目使用"})
     assert bulk.status_code == 200, bulk.text
     assert bulk.json()["deducted"] == 0
     delta = client.post(f"/api/projects/{project_id}/lines/{line['id']}/stock-delta", json={"delta": -4})
@@ -186,7 +186,7 @@ def test_suggested_lines_are_not_checked_out(client, monkeypatch):
 
     accepted = client.post(f"/api/projects/{project_id}/lines/{line['id']}/accept")
     assert accepted.status_code == 200, accepted.text
-    again = client.post(f"/api/projects/{project_id}/checkout")
+    again = client.post(f"/api/projects/{project_id}/checkout", json={"reason": "项目使用"})
     assert again.json()["deducted"] == 1
     assert client.get(f"/api/items/{cap.json()['id']}").json()["quantity"] == 6
 

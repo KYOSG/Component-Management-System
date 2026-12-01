@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Box, Item, ItemLocation, StockEvent, utcnow
+from app.models import Box, Item, ItemLocation, StockEvent, StockEventGroup, utcnow
 from app.schemas import LocationOut
 
 
@@ -33,6 +33,47 @@ def sync_quantity(db: Session, item: Item) -> None:
     item.updated_at = utcnow()
 
 
+def create_group(
+    db: Session,
+    user_id: int,
+    kind: str,
+    *,
+    reason: str = "",
+    note: str = "",
+    order_no: str = "",
+    project_id: int | None = None,
+    project_name: str = "",
+) -> StockEventGroup:
+    group = StockEventGroup(
+        user_id=user_id,
+        kind=kind,
+        reason=reason,
+        note=note,
+        order_no=order_no,
+        project_id=project_id,
+        project_name=project_name,
+        created_at=utcnow(),
+    )
+    db.add(group)
+    db.flush()
+    return group
+
+
+def finalize_group(db: Session, group: StockEventGroup) -> StockEventGroup:
+    """根据挂在组上的事件统计物料数量与总流转量。"""
+    rows = list(
+        db.execute(
+            select(func.count(StockEvent.id), func.coalesce(func.sum(StockEvent.quantity_delta), 0)).where(
+                StockEvent.group_id == group.id
+            )
+        ).one()
+    )
+    group.item_count = int(rows[0] or 0)
+    group.quantity_total = int(rows[1] or 0)
+    db.flush()
+    return group
+
+
 def record_event(
     db: Session,
     user_id: int,
@@ -43,11 +84,14 @@ def record_event(
     project_id: int | None = None,
     project_name: str = "",
     note: str = "",
+    reason: str = "",
+    group_id: int | None = None,
 ) -> None:
     if not delta:
         return
     db.add(
         StockEvent(
+            group_id=group_id,
             user_id=user_id,
             item_id=item.id,
             item_name=item.name or "",
@@ -57,6 +101,7 @@ def record_event(
             quantity_delta=delta,
             project_id=project_id,
             project_name=project_name,
+            reason=reason,
             note=note,
             created_at=utcnow(),
         )
@@ -148,6 +193,8 @@ def change_quantity(
     project_id: int | None = None,
     project_name: str = "",
     note: str = "",
+    reason: str = "",
+    group_id: int | None = None,
 ) -> None:
     if delta == 0:
         return
@@ -168,6 +215,8 @@ def change_quantity(
         project_id=project_id,
         project_name=project_name,
         note=note,
+        reason=reason,
+        group_id=group_id,
     )
 
 
@@ -180,6 +229,9 @@ def checkout_location(
     *,
     project_id: int | None = None,
     project_name: str = "",
+    reason: str = "",
+    group_id: int | None = None,
+    note: str = "单格出库",
 ) -> None:
     if amount <= 0:
         raise StockError("出库数量需要大于 0")
@@ -189,7 +241,18 @@ def checkout_location(
     location.updated_at = utcnow()
     db.flush()
     sync_quantity(db, item)
-    record_event(db, user_id, item, "checkout", -amount, project_id=project_id, project_name=project_name, note="单格出库")
+    record_event(
+        db,
+        user_id,
+        item,
+        "checkout",
+        -amount,
+        project_id=project_id,
+        project_name=project_name,
+        reason=reason,
+        group_id=group_id,
+        note=note,
+    )
 
 
 def unbox_item(db: Session, item: Item) -> None:

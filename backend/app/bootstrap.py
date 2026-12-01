@@ -56,10 +56,31 @@ def ensure_item_sync_columns(bind) -> None:
             connection.exec_driver_sql("ALTER TABLE items ADD COLUMN lcsc_sync_at DATETIME")
 
 
+def ensure_stock_event_columns(bind) -> None:
+    """旧库的 stock_events 没有记录组和出库原因列时补上。"""
+    if getattr(bind.dialect, "name", "") != "sqlite":
+        return
+    with bind.begin() as connection:
+        rows = connection.exec_driver_sql("PRAGMA table_info(stock_events)").fetchall()
+        names = {row[1] for row in rows}
+        if not names:
+            return
+        if "group_id" not in names:
+            connection.exec_driver_sql(
+                "ALTER TABLE stock_events ADD COLUMN group_id INTEGER REFERENCES stock_event_groups(id) ON DELETE SET NULL"
+            )
+            connection.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_stock_events_group_id ON stock_events (group_id)"
+            )
+        if "reason" not in names:
+            connection.exec_driver_sql("ALTER TABLE stock_events ADD COLUMN reason VARCHAR(255) NOT NULL DEFAULT ''")
+
+
 def prepare_connection(bind, session_factory, url: str) -> None:
     ensure_sqlite_directory(url)
     Base.metadata.create_all(bind)
     ensure_item_sync_columns(bind)
+    ensure_stock_event_columns(bind)
     _seed_admin(session_factory)
     from app.services.images import cache_remote_item_images
     from app.services.system_config import ensure_settings

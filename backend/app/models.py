@@ -122,10 +122,33 @@ class ItemLocation(Base):
     box: Mapped[Box | None] = relationship(back_populates="locations")
 
 
+class StockEventGroup(Base):
+    """一次操作的记录组：订单导入、批量出库、单次出库都各成一组，明细挂在 stock_events 上。"""
+
+    __tablename__ = "stock_event_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    order_no: Mapped[str] = mapped_column(String(128), default="", index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    project_name: Mapped[str] = mapped_column(String(255), default="")
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    quantity_total: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    events: Mapped[list[StockEvent]] = relationship(back_populates="group", order_by="StockEvent.id")
+
+
 class StockEvent(Base):
     __tablename__ = "stock_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stock_event_groups.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id", ondelete="SET NULL"), nullable=True, index=True)
     item_name: Mapped[str] = mapped_column(String(255), default="")
@@ -135,10 +158,12 @@ class StockEvent(Base):
     quantity_delta: Mapped[int] = mapped_column(Integer)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     project_name: Mapped[str] = mapped_column(String(255), default="")
+    reason: Mapped[str] = mapped_column(String(255), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     item: Mapped[Item | None] = relationship(back_populates="events")
+    group: Mapped[StockEventGroup | None] = relationship(back_populates="events")
 
 
 class Project(Base):

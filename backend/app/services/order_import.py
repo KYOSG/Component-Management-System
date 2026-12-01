@@ -6,12 +6,12 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Item, StockEvent
+from app.models import Item, StockEvent, StockEventGroup
 from app.schemas import OrderLineIn
 from app.services.bom import BomError, read_matrices
 from app.services.search import earliest_quantity, format_quantity, normalize_text
 from app.services.specs import SpecCatalog, dump_specs
-from app.services.stock import change_quantity
+from app.services.stock import change_quantity, create_group, finalize_group
 
 _NOMINAL_UNITS = frozenset({"ohm", "F", "H"})
 _HZ = re.compile(r"(?<![0-9A-Za-z./])(\d+(?:\.\d+)?)\s*([kKmMgG])?[Hh][Zz](?![0-9A-Za-z])")
@@ -191,6 +191,7 @@ def apply_order(
     skipped = 0
     ship_total = 0
     note = order_note(order_no)
+    group = create_group(db, user_id, "order_import", note=note, order_no=(order_no or "").strip()[:128])
     for line in lines:
         if line.skip or line.ship_qty <= 0:
             skipped += 1
@@ -225,16 +226,42 @@ def apply_order(
             db.add(item)
             db.flush()
             created += 1
+            item_is_new = True
         else:
             stocked += 1
-        change_quantity(db, user_id, item, line.ship_qty, positive="stock_in", note=note)
+            item_is_new = False
+        change_quantity(
+            db,
+            user_id,
+            item,
+            line.ship_qty,
+            positive="stock_in",
+            note="新建物料" if item_is_new else "补充库存",
+            group_id=group.id,
+        )
         ship_total += line.ship_qty
     if created == 0 and stocked == 0:
+        db.delete(group)
+        db.flush()
         raise OrderError("没有可入库的发货明细")
+    group.note = f"{note}（新建 {created} 个，补充 {stocked} 个，跳过 {skipped} 行，共入库 {ship_total} 个）"
+    finalize_group(db, group)
     return ApplyResult(created=created, stocked=stocked, skipped=skipped, ship_total=ship_total)
 
 
 def already_imported(db: Session, user_id: int, order_no: str) -> bool:
+    text = (order_no or "").strip()[:128]
+    if text:
+        group = db.scalar(
+            select(StockEventGroup.id).where(
+                StockEventGroup.user_id == user_id,
+                StockEventGroup.kind == "order_import",
+                StockEventGroup.order_no == text,
+            ).limit(1)
+        )
+        if group is not None:
+            return True
+    # 兼容旧数据：组表建立前的导入只在事件备注里留了订单号。
     found = db.scalar(
         select(StockEvent.id).where(StockEvent.user_id == user_id, StockEvent.note == order_note(order_no)).limit(1)
     )

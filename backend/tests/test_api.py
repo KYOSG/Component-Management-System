@@ -355,7 +355,7 @@ def test_bulk_add_checkout_and_stock_delta(client):
     cap = next(line for line in detail["lines"] if line["category"] == "电容")
     assert cap["matched_item_id"] not in {resistor_id, coded_id}
     assert cap["stock"] == 4
-    checked = client.post(f"/api/projects/{project_id}/checkout")
+    checked = client.post(f"/api/projects/{project_id}/checkout", json={"reason": "项目使用"})
     assert checked.status_code == 200, checked.text
     assert checked.json() == {"deducted": 5, "skipped": 0}
     consumed = client.get("/api/statistics/consumption")
