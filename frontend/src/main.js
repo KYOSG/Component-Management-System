@@ -6,8 +6,11 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 import './theme.css'
 import './styles.css'
+
+document.documentElement.classList.add('dark')
 
 const app = createApp(App)
 for (const [name, component] of Object.entries(ElementPlusIconsVue)) {

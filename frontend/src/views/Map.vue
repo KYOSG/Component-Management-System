@@ -439,20 +439,18 @@ onMounted(async () => {
       <el-empty v-if="!mapData.boxes.length" description="还没有物料盒，先新建一个" />
     </div>
     <div class="stack">
-      <section v-for="box in mapData.boxes" :key="box.id" class="page-card">
+      <section v-for="box in mapData.boxes" :key="box.id" class="page-card storage-box">
         <div class="box-title" @click="toggleBox(box.id)">
-          <div class="box-heading">
+          <button type="button" class="box-heading" :aria-expanded="!!expanded[box.id]">
             <span class="box-caret" :class="{ open: expanded[box.id] }"></span>
-            <span class="box-icon">
-              <el-icon><Coin v-if="box.box_type === 'reel'" /><Grid v-else /></el-icon>
-            </span>
-            <div>
+            <span class="sector">{{ box.box_type === 'reel' ? 'REEL' : 'GRID' }}<b>{{ String(box.id).padStart(2, '0') }}</b></span>
+            <span class="box-name">
               <strong>{{ box.name }}</strong>
-              <span v-if="box.box_type === 'reel'" class="muted"> · 料卷盒 · {{ occupiedCount(box) }}/{{ box.slot_count }} 卷</span>
-              <span v-else class="muted"> · {{ box.rows }} 行 × {{ box.cols }} 列 · {{ occupiedCount(box) }}/{{ box.rows * box.cols }}</span>
-              <div v-if="box.remark" class="muted">{{ box.remark }}</div>
-            </div>
-          </div>
+              <small>{{ box.box_type === 'reel' ? '料卷盒' : `${box.rows} 行 × ${box.cols} 列` }}</small>
+              <small v-if="box.remark">{{ box.remark }}</small>
+            </span>
+            <span class="capacity">已用 <b>{{ occupiedCount(box) }}</b> / {{ box.box_type === 'reel' ? box.slot_count : box.rows * box.cols }}</span>
+          </button>
           <div @click.stop>
             <el-button link type="primary" icon="Edit" @click="openEditBox(box)">编辑</el-button>
             <el-button link type="danger" icon="Delete" @click="removeBox(box)">删除</el-button>
@@ -481,18 +479,19 @@ onMounted(async () => {
                 @keydown.space.prevent="openCell(box, cell)"
               >
                 <div class="cell-head">
-                  <span v-if="cell.item && !cell.dimmed" class="cell-type" :title="cell.item.category">{{ cell.item.category || '—' }}</span>
-                  <span class="cell-pos">{{ cell.row }}-{{ cell.col }}</span>
+                  <span class="cell-pos">{{ String(cell.row).padStart(2, '0') }}-{{ String(cell.col).padStart(2, '0') }}</span>
+                  <span v-if="cell.item && !cell.dimmed" class="cell-type" :title="cell.item.category">{{ cell.item.category || '已用' }}</span>
+                  <b v-if="cell.item?.low_stock && !cell.dimmed" class="stock-alert">低库存</b>
                 </div>
                 <div class="cell-main">
                   <div v-if="cell.item && !cell.dimmed" class="cell-body">
-                    <span class="meta" :title="cell.item.footprint">{{ cell.item.footprint || '—' }}</span>
-                    <span class="meta" :title="cell.item.value">{{ cell.item.value || '—' }}</span>
-                    <span v-for="field in cellSpecs(cell.item)" :key="field.key" class="meta" :title="`${field.label} ${field.value}`">{{ field.label }} {{ field.value }}</span>
-                    <span v-if="marks(cell.item).length" class="mark">{{ marks(cell.item).join(' ') }}</span>
+                    <strong class="cell-value">{{ cell.item.value || cell.item.mpn || cell.item.name || '—' }}</strong>
+                    <span class="meta">{{ cell.item.footprint || '—' }}</span>
+                    <span v-for="field in cellSpecs(cell.item)" :key="field.key" class="meta">{{ field.label }} {{ field.value }}</span>
+                    <span v-if="marks(cell.item).length" class="mark">命中 · {{ marks(cell.item).join(' ') }}</span>
                   </div>
-                  <div v-else class="cell-body">
-                    <span class="meta">{{ cell.item ? '其他类目' : '空' }}</span>
+                  <div v-else class="vacancy">
+                    <el-icon v-if="!cell.item"><Plus /></el-icon>{{ cell.item ? '其他类目' : '空位' }}
                   </div>
                   <div v-if="cell.item?.image_url && !cell.dimmed" class="cell-photo" @click.stop>
                     <el-image

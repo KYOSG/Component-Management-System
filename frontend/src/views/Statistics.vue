@@ -40,20 +40,26 @@ function alpha(hex, opacity) {
 
 function palette() {
   return {
-    primary: cssVar('--cms-primary', '#4f46e5'),
-    warning: cssVar('--cms-warning', '#d97706'),
-    muted: cssVar('--cms-muted', '#64748b'),
-    border: cssVar('--cms-border-soft', '#eef2f7'),
+    primary: cssVar('--cms-primary', '#32F08C'),
+    accent: cssVar('--cms-accent', '#76dfda'),
+    muted: cssVar('--cms-muted', '#afbed0'),
+    border: cssVar('--cms-border-soft', '#354254'),
     font: cssVar('--cms-font', 'sans-serif'),
   }
 }
 
 function option(points, kind, colors) {
   const bar = kind === 'bar'
-  const color = bar ? colors.warning : colors.primary
+  const color = bar ? colors.accent : colors.primary
   return {
     textStyle: { fontFamily: colors.font },
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: cssVar('--cms-bg', '#181D27'),
+      borderColor: colors.border,
+      textStyle: { color: cssVar('--cms-text', '#f1f6fa') },
+      confine: true,
+    },
     grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category',
