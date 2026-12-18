@@ -28,6 +28,7 @@ const router = createRouter({
       children: [
         { path: '', redirect: '/items' },
         { path: 'items', component: Items, meta: { title: '物料库' } },
+        { path: 'ai', component: () => import('../views/Ai.vue'), meta: { title: 'Ai' } },
         { path: 'map', component: MapView, meta: { title: '物料盒地图' } },
         { path: 'projects', component: Projects, meta: { title: '项目 BOM' } },
         { path: 'projects/:id', component: ProjectDetail, meta: { title: '匹配结果' } },

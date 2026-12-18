@@ -60,6 +60,10 @@ function onUserCommand(command) {
           <el-icon><Goods /></el-icon>
           <span>物料库</span>
         </el-menu-item>
+        <el-menu-item index="/ai">
+          <el-icon><ChatDotRound /></el-icon>
+          <span>Ai</span>
+        </el-menu-item>
         <el-menu-item index="/map">
           <el-icon><Grid /></el-icon>
           <span>物料盒地图</span>

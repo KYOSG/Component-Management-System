@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.bootstrap import prepare_database
 from app.config import get_settings
 from app.routers import auth, boxes, consumption, items, lcsc, locations, media, projects, settings, spec_categories, statistics, transfer, users
+from app.routers import ai
 from app.services.lcsc_refresh import start_worker, stop_worker
 
 
@@ -48,6 +49,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth.router)
+app.include_router(ai.router)
 app.include_router(lcsc.router)
 app.include_router(items.router)
 app.include_router(locations.router)
