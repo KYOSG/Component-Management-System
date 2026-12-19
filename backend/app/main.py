@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.bootstrap import prepare_database
 from app.config import get_settings
-from app.routers import auth, boxes, consumption, items, lcsc, locations, media, projects, settings, spec_categories, statistics, transfer, users
+from app.routers import auth, boxes, consumption, items, lcsc, locations, media, projects, statistics, transfer, users
 from app.routers import ai
 from app.services.lcsc_refresh import start_worker, stop_worker
 
@@ -56,13 +56,14 @@ app.include_router(locations.router)
 app.include_router(transfer.router)
 app.include_router(statistics.router)
 app.include_router(consumption.router)
-app.include_router(spec_categories.router)
-app.include_router(media.router)
 app.include_router(boxes.router)
 app.include_router(projects.router)
 app.include_router(users.router)
+app.include_router(media.router)
+from app.routers import settings
 app.include_router(settings.router)
 
 static_dir = get_settings().static_dir
+
 if static_dir and (Path(static_dir) / "index.html").is_file():
     app.mount("/", SPAStaticFiles(directory=static_dir, html=True), name="spa")

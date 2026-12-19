@@ -5,8 +5,6 @@ from sqlalchemy import select
 from app.database import ensure_sqlite_directory
 from app.models import Base, User, new_session_token
 from app.security import hash_password
-from app.services.spec_config import seed_defaults
-
 ADMIN_ACCOUNT = "admin"
 ADMIN_PASSWORD = "admin"
 
@@ -31,7 +29,6 @@ def _seed_admin(session_factory) -> None:
         )
         db.add(user)
         db.flush()
-        seed_defaults(db, user.id)
         db.commit()
     finally:
         db.close()

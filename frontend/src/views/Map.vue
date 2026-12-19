@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http, { reportRequestError } from '../api'
 import { cellText, money } from '../format'
-import { catalogState, filledSpecs, loadCatalog } from '../specCatalog'
 import ItemDrawer from '../components/ItemDrawer.vue'
 import ReelBoxPanel from '../components/ReelBoxPanel.vue'
 import TransferDialog from '../components/TransferDialog.vue'
@@ -123,15 +122,9 @@ async function loadProjects() {
   }
 }
 
-function cellSpecs(item) {
-  void catalogState.categories
-  return filledSpecs(item)
-}
-
 async function load() {
   loading.value = true
   try {
-    await loadCatalog(true)
     const params = {}
     if (category.value) params.category = category.value
     if (projectId.value) params.project_id = projectId.value
@@ -485,9 +478,8 @@ onMounted(async () => {
                 </div>
                 <div class="cell-main">
                   <div v-if="cell.item && !cell.dimmed" class="cell-body">
-                    <strong class="cell-value">{{ cell.item.value || cell.item.mpn || cell.item.name || '—' }}</strong>
+                    <strong class="cell-value">{{ cell.item.name?.trim() || cell.item.lcsc_code || '—' }}</strong>
                     <span class="meta">{{ cell.item.footprint || '—' }}</span>
-                    <span v-for="field in cellSpecs(cell.item)" :key="field.key" class="meta">{{ field.label }} {{ field.value }}</span>
                     <span v-if="marks(cell.item).length" class="mark">命中 · {{ marks(cell.item).join(' ') }}</span>
                   </div>
                   <div v-else class="vacancy">
@@ -541,14 +533,7 @@ onMounted(async () => {
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column prop="footprint" label="封装" width="120" />
           <el-table-column prop="category" label="类目" width="100" />
-          <el-table-column label="参数" min-width="180">
-            <template #default="{ row }">
-              <template v-if="cellSpecs(row).length">
-                <div v-for="field in cellSpecs(row)" :key="field.key">{{ field.label }} {{ field.value }}</div>
-              </template>
-              <span v-else>—</span>
-            </template>
-          </el-table-column>
+          <el-table-column prop="params" label="物料描述" min-width="180" show-overflow-tooltip />
           <el-table-column label="库存" width="80">
             <template #default="{ row }">{{ row.location_quantity }}</template>
           </el-table-column>
@@ -596,8 +581,8 @@ onMounted(async () => {
           <el-descriptions-item label="名称">{{ activePlace.item.name || '—' }}</el-descriptions-item>
           <el-descriptions-item label="封装">{{ activePlace.item.footprint || '—' }}</el-descriptions-item>
           <el-descriptions-item label="类目">{{ activePlace.item.category || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="标称值">{{ activePlace.item.value || '—' }}</el-descriptions-item>
-          <el-descriptions-item v-for="field in cellSpecs(activePlace.item)" :key="field.key" :label="field.label">{{ field.value }}</el-descriptions-item>
+          <el-descriptions-item label="物料描述">{{ activePlace.item.params || '—' }}</el-descriptions-item>
+          <el-descriptions-item v-for="(value, key) in activePlace.item.specs" :key="key" :label="key">{{ value }}</el-descriptions-item>
           <el-descriptions-item label="此处库存">{{ activePlace.quantity }}</el-descriptions-item>
           <el-descriptions-item label="此处总价">{{ money(activePlace.cellValue) }}</el-descriptions-item>
           <el-descriptions-item label="物料总库存">{{ activePlace.item.quantity }}</el-descriptions-item>

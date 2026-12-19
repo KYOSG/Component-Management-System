@@ -107,7 +107,7 @@ async function queueRefresh() {
   }
   try {
     await ElMessageBox.confirm(
-      `将按立创编号查询并更新勾选的 ${lines.length} 条物料：型号、名称、品牌、封装、类目、标称值、参数、规格、数据手册和图片。已有单价、库存、存放位置、备注和低库存阈值会保留。已经在库里的马上开始；还没入库的，会在确认入库之后开始。查询大约每分钟不超过 30 条，两次之间随机间隔，可以先入库。每条物料更新结束前不能再次查询或编辑。`,
+      `将按立创编号查询并更新勾选的 ${lines.length} 条物料：型号、名称、品牌、封装、品类、物料描述、自定义字段、数据手册和图片。已有单价、库存、存放位置、备注和低库存阈值会保留。已经在库里的马上开始；还没入库的，会在确认入库之后开始。查询大约每分钟不超过 30 条，两次之间随机间隔，可以先入库。每条物料更新结束前不能再次查询或编辑。`,
       '批量查询并更新',
       { type: 'warning', confirmButtonText: '开始更新', cancelButtonText: '取消' },
     )
@@ -219,7 +219,7 @@ function close() {
           <span>发货合计 <strong>{{ preview.ship_total }}</strong></span>
           <span>新建 {{ preview.create_count }} · 追加 {{ preview.stock_count }} · 跳过 {{ preview.skip_count }}</span>
         </div>
-        <p class="order-note">已有物料只按发货数量增加库存。新建物料会写入订单里的型号、封装和单价，标称值和类目按商品名称识别。数量先记在未入库，之后可以再放入物料盒。发货数量和订购数量不一致时会标出。勾选明细后可以批量查询立创资料，查询在后台进行，可以先入库。</p>
+        <p class="order-note">已有物料只按发货数量增加库存。新建物料会写入订单里的型号、封装和单价，品类和物料描述可通过立创查询补充。数量先记在未入库，之后可以再放入物料盒。发货数量和订购数量不一致时会标出。勾选明细后可以批量查询立创资料，查询在后台进行，可以先入库。</p>
         <el-table :data="preview.lines" :row-class-name="rowClass" height="460" table-layout="auto" @selection-change="onSelect">
           <el-table-column type="selection" width="42" align="center" :selectable="canRefresh" />
           <el-table-column prop="line_no" label="序号" width="64" align="center" />
@@ -237,9 +237,6 @@ function close() {
           </el-table-column>
           <el-table-column label="类目" width="90" align="center">
             <template #default="{ row }">{{ row.category || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="标称值" width="100" align="center">
-            <template #default="{ row }"><strong v-if="row.value">{{ row.value }}</strong><span v-else>—</span></template>
           </el-table-column>
           <el-table-column prop="ordered_qty" label="订购" width="72" align="center" />
           <el-table-column label="发货" width="72" align="center">

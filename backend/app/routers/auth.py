@@ -13,7 +13,6 @@ from app.models import User, new_session_token
 from app.ratelimit import login_limiter
 from app.schemas import AuthIn, AuthOptionsOut, PasswordChangeIn, UserOut
 from app.security import hash_password, sign_session, verify_password
-from app.services.spec_config import seed_defaults
 from app.services.system_config import registration_open
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -71,7 +70,6 @@ def register(body: AuthIn, response: Response, db: Session = Depends(get_db)) ->
     user = User(email=email, password_hash=hash_password(body.password), session_token=new_session_token())
     db.add(user)
     db.flush()
-    seed_defaults(db, user.id)
     db.commit()
     db.refresh(user)
     set_session(response, user)

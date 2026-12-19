@@ -23,7 +23,6 @@ class ParsedLine:
     mpn: str = ""
     brand: str = ""
     footprint: str = ""
-    value: str = ""
     params: str = ""
     product_name: str = ""
     category: str = ""
@@ -47,14 +46,9 @@ EDA_COLUMNS = {
     "manufacturer",
     "manufacturer part",
     "supplier part",
+    "lcsc part",
     "value",
 }
-
-VALUE_IN_PARAMS = re.compile(r"(?:阻值|容值|电感量|电感值)[:：]\s*(\S+)")
-VALUE_TEXT = re.compile(
-    r"(ω|ω|Ω|ohm|[pnuµmμ]f|[pnuµmμ]h|\d\s*k$|\d\s*m$)",
-    re.IGNORECASE,
-)
 
 
 def parse_upload(filename: str, data: bytes) -> ParsedBom:
@@ -180,17 +174,10 @@ def _parse_int(value: str, default: int = 0) -> int:
         return default
 
 
-def _looks_like_value(value: str) -> bool:
-    text = value.strip().lower().replace("μ", "u").replace("µ", "u")
-    if not text or not re.search(r"\d", text):
-        return False
-    return VALUE_TEXT.search(text) is not None
-
-
 def _parse_matrix(matrix: list[list[str]], filename: str) -> ParsedBom:
     head = "\n".join(" ".join(row) for row in matrix[:15])
     quote_header = _find_header(matrix, {"商品编号", "designator"})
-    eda_header = _find_header(matrix, {"manufacturer part", "lcsc price", "value"})
+    eda_header = _find_header(matrix, {"manufacturer part", "lcsc price"})
     if "立创商城BOM报价单" in head or quote_header is not None:
         if quote_header is None:
             raise BomError("无法识别文件格式")
@@ -232,14 +219,6 @@ def _parse_quote(matrix: list[list[str]], header_index: int, filename: str) -> P
             for part in (_pick(row, columns, "原参数"), _pick(row, columns, "参数"))
             if part
         )
-        value_match = VALUE_IN_PARAMS.search(params)
-        name_cell = _pick(row, columns, "Name")
-        if value_match:
-            value = value_match.group(1)
-        elif _looks_like_value(name_cell):
-            value = name_cell
-        else:
-            value = ""
         mall_footprint = _pick(row, columns, "封装")
         original_footprint = _pick(row, columns, "Footprint")
         footprint = mall_footprint or original_footprint
@@ -255,12 +234,11 @@ def _parse_quote(matrix: list[list[str]], header_index: int, filename: str) -> P
             mpn=_pick(row, columns, "型号") or _pick(row, columns, "Manufacturer Part"),
             brand=_pick(row, columns, "品牌") or _pick(row, columns, "Manufacturer"),
             footprint=footprint,
-            value=value,
             params=params,
             product_name=_pick(row, columns, "商品名称"),
             category=_pick(row, columns, "目录"),
         )
-        if any((line.lcsc_code, line.mpn, line.designators, line.product_name, line.value)):
+        if any((line.lcsc_code, line.mpn, line.designators, line.product_name)):
             lines.append(line)
     if not lines:
         raise BomError("没有可导入的物料明细")
@@ -281,11 +259,10 @@ def _parse_eda(matrix: list[list[str]], header_index: int, filename: str) -> Par
         if not any(row):
             continue
         mpn = _pick(row, columns, "Manufacturer Part")
-        value = _pick(row, columns, "Value")
         footprint = _pick(row, columns, "Footprint")
         brand = _pick(row, columns, "Manufacturer")
-        lcsc_code = _pick(row, columns, "Supplier Part").upper()
-        if not any((mpn, value, footprint, brand, lcsc_code)):
+        lcsc_code = _pick(row, columns, "Supplier Part", "LCSC Part").upper()
+        if not any((mpn, footprint, brand, lcsc_code)):
             continue
         extras: list[str] = []
         for index, title in enumerate(header):
@@ -305,7 +282,6 @@ def _parse_eda(matrix: list[list[str]], header_index: int, filename: str) -> Par
                 mpn=mpn,
                 brand=brand,
                 footprint=footprint,
-                value=value,
                 params="；".join(extras),
                 needs_lcsc_enrich=bool(lcsc_code),
             )

@@ -167,9 +167,9 @@ def item_view(item, specs: dict[str, str]) -> ItemView:
             item.brand or "",
             footprint,
             category,
-            item.value or "",
             item.params or "",
             item.remark or "",
+            " ".join(specs or {}),
             spec_text,
         ]
     )
@@ -182,7 +182,7 @@ def item_view(item, specs: dict[str, str]) -> ItemView:
         haystack=normalize_text(haystack).lower(),
         footprint=footprint.lower(),
         package=footprint_main(footprint) if footprint.strip() else footprint_main(f"{item.mpn or ''} {name}"),
-        quantities=scan_quantities(" ".join([item.value or "", item.params or "", spec_text, name])),
+        quantities=scan_quantities(" ".join([item.params or "", spec_text, name])),
     )
 
 
@@ -270,7 +270,7 @@ class SearchPlan:
                 add("category", UNIT_CATEGORY[term.unit])
         for term in self.terms:
             if term.kind == "quantity":
-                add("value" if term.unit in UNIT_CATEGORY else "spec", term.label)
+                add("spec", term.label)
             elif term.kind in ("package", "lcsc", "text"):
                 add(term.kind, term.label)
         return output

@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import http, { reportRequestError } from '../api'
 import { itemPayload, placeText } from '../format'
-import { categoryNames, loadCatalog, specFields, specValueOk } from '../specCatalog'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -21,9 +20,7 @@ const empty = () => ({
   brand: '',
   footprint: '',
   category: '',
-  value: '',
   params: '',
-  specs: {},
   quantity: 0,
   min_stock: 0,
   unit_price: null,
@@ -53,14 +50,16 @@ const reelPlaceText = computed(() => {
   return `${box?.name || '料卷盒'} 卷${form.slot_index}`
 })
 const title = computed(() => (form.id ? '编辑物料' : '新增物料'))
-const names = computed(() => categoryNames())
-const fields = computed(() => specFields(form.category))
+const fields = ref([])
+function setFields(specs) {
+  fields.value = Object.entries(specs || {}).map(([key, value]) => ({ key, value }))
+}
 const locked = computed(() => form.lcsc_sync_status === 'queued' || form.lcsc_sync_status === 'running')
 let lockTimer = 0
 
 function applyItem(source) {
   Object.assign(form, empty(), source || {})
-  form.specs = { ...(source?.specs || {}) }
+  setFields(source?.specs)
 }
 
 function stopLockPoll() {
@@ -100,7 +99,7 @@ watch(
     }
     hydrating.value = true
     try {
-      await loadCatalog()
+      applyItem(props.item || props.draft)
       let source = props.item?.id ? props.item : props.draft || {}
       if (props.item?.id) {
         const { data } = await http.get(`/items/${props.item.id}`)
@@ -125,19 +124,6 @@ watch(
     form.lcsc_sync_status = status
     form.lcsc_sync_error = props.item?.lcsc_sync_error || ''
     startLockPoll()
-  },
-)
-
-watch(
-  () => form.category,
-  (category) => {
-    if (hydrating.value) return
-    const allowed = new Set(specFields(category).map((field) => field.key))
-    const specs = {}
-    Object.entries(form.specs || {}).forEach(([key, value]) => {
-      if (allowed.has(key)) specs[key] = value
-    })
-    form.specs = specs
   },
 )
 
@@ -204,13 +190,12 @@ async function queryLcsc() {
       brand: data.brand,
       footprint: data.footprint,
       category: data.category,
-      value: data.value,
       params: data.params,
-      specs: { ...(data.specs || {}) },
       unit_price: data.unit_price ?? null,
       datasheet_url: data.datasheet_url,
       image_url: data.image_url,
     }, keep)
+    if (Object.keys(data.specs || {}).length) setFields(data.specs)
     hint.value = `已填入立创资料。商城库存 ${data.mall_stock ?? '—'}，参考价格 ${data.mall_price || '—'}。`
     ElMessage.success('已填入立创资料')
   } catch (error) {
@@ -226,20 +211,16 @@ async function save() {
     ElMessage.warning('放入物料盒时需要填写行和列')
     return
   }
-  for (const field of fields.value) {
-    const value = form.specs[field.key]
-    if (field.required && !String(value || '').trim()) {
-      ElMessage.warning(`请填写${field.label}`)
-      return
-    }
-    if (String(value || '').trim() && !specValueOk(field, value)) {
-      ElMessage.warning(field.type === 'select' ? `${field.label}不在可选项内` : `${field.label}需要是数字`)
-      return
-    }
+  if (hydrating.value || querying.value) return
+  const entries = fields.value.map(({ key, value }) => [key.trim(), value])
+  const specs = Object.fromEntries(entries)
+  if (entries.some(([key]) => !key) || Object.keys(specs).length !== entries.length) {
+    ElMessage.warning('自定义字段名不能为空或重复')
+    return
   }
   saving.value = true
   try {
-    const payload = itemPayload(form)
+    const payload = itemPayload({ ...form, specs })
     const place = !form.id && form.box_id
       ? { box_id: form.box_id, row: form.row, col: form.col, slot_index: form.slot_index }
       : null
@@ -308,39 +289,19 @@ onBeforeUnmount(stopLockPoll)
       <el-form-item label="封装">
         <el-input v-model="form.footprint" :disabled="locked" />
       </el-form-item>
-      <el-form-item label="类目">
-        <el-select
-          v-model="form.category"
-          :disabled="locked"
-          filterable
-          allow-create
-          default-first-option
-          clearable
-          placeholder="选择或输入类目"
-          style="width: 100%"
-        >
-          <el-option v-for="name in names" :key="name" :label="name" :value="name" />
-        </el-select>
+      <el-form-item label="品类">
+        <el-input v-model="form.category" :disabled="locked" clearable />
       </el-form-item>
-      <el-form-item label="标称值">
-        <el-input v-model="form.value" :disabled="locked" placeholder="5.1kΩ、4.7uF" />
+      <el-form-item label="自定义字段">
+        <el-button link type="primary" :disabled="locked" @click="fields.push({ key: '', value: '' })">添加字段</el-button>
+        <el-button link type="danger" :disabled="locked || !fields.length" @click="fields = []">清空</el-button>
       </el-form-item>
-      <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :required="field.required">
-        <el-select
-          v-if="field.type === 'select'"
-          v-model="form.specs[field.key]"
-          :disabled="locked"
-          clearable
-          filterable
-          style="width: 100%"
-        >
-          <el-option v-for="option in field.options" :key="option" :label="option" :value="option" />
-        </el-select>
-        <el-input v-else v-model="form.specs[field.key]" :disabled="locked">
-          <template v-if="field.type === 'number' && field.unit" #append>{{ field.unit }}</template>
-        </el-input>
+      <el-form-item v-for="(field, index) in fields" :key="index" label-width="0">
+        <el-input v-model="field.key" type="textarea" autosize placeholder="字段名" :disabled="locked" style="width: 35%" />
+        <el-input v-model="field.value" type="textarea" autosize placeholder="字段值" :disabled="locked" style="flex: 1; margin: 0 8px" />
+        <el-button link type="danger" :disabled="locked" @click="fields.splice(index, 1)">删除</el-button>
       </el-form-item>
-      <el-form-item label="参数">
+      <el-form-item label="物料描述">
         <el-input v-model="form.params" :disabled="locked" type="textarea" :rows="4" />
       </el-form-item>
       <el-form-item label="单价">

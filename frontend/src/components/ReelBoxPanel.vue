@@ -1,6 +1,5 @@
 <script setup>
 import { money } from '../format'
-import { catalogState, filledSpecs } from '../specCatalog'
 
 const props = defineProps({
   box: { type: Object, required: true },
@@ -10,11 +9,6 @@ defineEmits(['select', 'transfer', 'checkout'])
 
 function marks(slot) {
   return props.highlights[slot.item?.id] || []
-}
-
-function specs(slot) {
-  void catalogState.categories
-  return filledSpecs(slot.item)
 }
 </script>
 
@@ -30,9 +24,8 @@ function specs(slot) {
         </span>
         <span v-if="slot.item && !slot.dimmed" class="reel-info">
           <span>{{ slot.item.category || '已用' }} <b v-if="slot.item.low_stock" class="stock-alert">低库存</b></span>
-          <strong class="cell-value">{{ slot.item.value || slot.item.mpn || slot.item.name || '—' }}</strong>
+          <strong class="cell-value">{{ slot.item.name?.trim() || slot.item.lcsc_code || '—' }}</strong>
           <span>{{ slot.item.footprint || '—' }}</span>
-          <span v-for="field in specs(slot)" :key="field.key">{{ field.label }} {{ field.value }}</span>
           <span v-if="marks(slot).length" class="mark">命中 · {{ marks(slot).join(' ') }}</span>
           <span class="mono">{{ slot.item.lcsc_code || '—' }}</span>
           <span class="stock">库存 {{ slot.quantity }}</span>

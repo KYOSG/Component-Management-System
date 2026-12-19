@@ -20,11 +20,9 @@ from app.schemas import AdoptOut, BulkAddOut, CheckoutOut, CheckoutReasonIn, Lin
 from app.services.bom import BomError, ParsedLine, parse_upload
 from app.services.lcsc import LcscError, fetch_lcsc
 from app.services.deepseek import AiRun
-from app.services.match import footprint_main, norm_value
-from app.services.matching import apply_match, recommend_pending
 from app.services.system_config import read_settings
-from app.services.spec_config import load_catalog
-from app.services.specs import SpecCatalog, default_catalog, dump_specs, parse_params
+from app.services.matching import apply_match, recommend_pending
+from app.services.specs import dump_specs
 from app.services.stock import change_quantity, create_group, finalize_group, place_snapshots
 
 logger = logging.getLogger(__name__)
@@ -85,10 +83,9 @@ def line_out(line: ProjectLine, *, include_match: bool = True) -> LineOut:
         mpn=line.mpn or "",
         brand=line.brand or "",
         footprint=line.footprint or "",
-        value=line.value or "",
         params=line.params or "",
-        product_name=line.product_name or "",
         category=line.category or "",
+        product_name=line.product_name or "",
         match_status=(line.match_status or "") if include_match else "",
         matched_item_id=line.matched_item_id if include_match else None,
         reason="" if suggestions.get("reason") == "立创编号一致" else (suggestions.get("reason") or ""),
@@ -118,13 +115,12 @@ def project_out(db: Session, project: Project) -> ProjectOut:
     )
 
 
-def _enrich_lines(lines: list[ParsedLine], catalog: SpecCatalog | None = None) -> None:
-    catalog = default_catalog() if catalog is None else catalog
+def _enrich_lines(lines: list[ParsedLine]) -> None:
     targets = [line for line in lines if line.needs_lcsc_enrich and line.lcsc_code]
     if not targets:
         return
     with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-        futures = {pool.submit(fetch_lcsc, line.lcsc_code, catalog): line for line in targets}
+        futures = {pool.submit(fetch_lcsc, line.lcsc_code): line for line in targets}
         for future in as_completed(futures):
             line = futures[future]
             try:
@@ -135,26 +131,20 @@ def _enrich_lines(lines: list[ParsedLine], catalog: SpecCatalog | None = None) -
             line.mpn = info.get("mpn") or line.mpn
             line.brand = info.get("brand") or line.brand
             line.footprint = info.get("footprint") or line.footprint
-            line.value = info.get("value") or line.value
             line.params = info.get("params") or line.params
             line.product_name = info.get("name") or line.product_name
             line.category = info.get("category") or line.category
-
 
 def _find_lib_item(db: Session, user_id: int, line: ProjectLine) -> Item | None:
     code = (line.lcsc_code or "").strip().upper()
     if code:
         return db.scalar(select(Item).where(Item.user_id == user_id, Item.lcsc_code == code))
-    category = (line.category or "").strip()
-    footprint = footprint_main(line.footprint or "")
-    value = norm_value(line.value or "")
-    if not (category and footprint and value):
+    if not line.mpn or not line.footprint:
         return None
-    pool = db.scalars(select(Item).where(Item.user_id == user_id, Item.category == category)).all()
-    for item in pool:
-        if footprint_main(item.footprint or "") == footprint and norm_value(item.value or "") == value:
-            return item
-    return None
+    matches = db.scalars(select(Item).where(
+        Item.user_id == user_id, Item.mpn == line.mpn, Item.footprint == line.footprint
+    ).limit(2)).all()
+    return matches[0] if len(matches) == 1 else None
 
 
 def _library_suggestions(item: Item, places: list[dict]) -> dict:
@@ -165,7 +155,6 @@ def _library_suggestions(item: Item, places: list[dict]) -> dict:
         "mpn": item.mpn or "",
         "name": item.name or "",
         "footprint": item.footprint or "",
-        "value": item.value or "",
         "category": item.category or "",
         "quantity": item.quantity or 0,
         "box_name": (cell or {}).get("box_name") or "",
@@ -193,7 +182,6 @@ def _use_item_on_line(db: Session, line: ProjectLine, item: Item) -> None:
     line.mpn = item.mpn or ""
     line.brand = item.brand or ""
     line.footprint = item.footprint or ""
-    line.value = item.value or ""
     line.params = item.params or ""
     line.product_name = item.name or ""
     line.category = item.category or ""
@@ -294,7 +282,7 @@ def import_project(
         parsed = parse_upload(filename, data)
     except BomError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    _enrich_lines(parsed.lines, load_catalog(db, user.id))
+    _enrich_lines(parsed.lines)
     project = Project(
         user_id=user.id,
         name=parsed.name,
@@ -317,7 +305,6 @@ def import_project(
                 mpn=line.mpn,
                 brand=line.brand,
                 footprint=line.footprint,
-                value=line.value,
                 params=line.params,
                 product_name=line.product_name,
                 category=line.category,
@@ -328,7 +315,6 @@ def import_project(
     db.commit()
     db.refresh(project)
     return project_out(db, project)
-
 
 @router.put("/{project_id}", response_model=ProjectOut)
 def update_project(
@@ -414,7 +400,6 @@ def add_all(project_id: int, user: User = Depends(get_current_user), db: Session
                 brand=line.brand or "",
                 footprint=line.footprint or "",
                 category=line.category or "",
-                value=line.value or "",
                 params=line.params or "",
                 specs="{}",
                 quantity=0,
@@ -540,11 +525,10 @@ def replace_line(
         code = (body.lcsc_code or "").strip().upper()
         if not code:
             raise HTTPException(status_code=400, detail="请选择库中物料或填写立创编号")
-        catalog = load_catalog(db, user.id)
         item = db.scalar(select(Item).where(Item.user_id == user.id, Item.lcsc_code == code))
         if item is None:
             try:
-                info = fetch_lcsc(code, catalog)
+                info = fetch_lcsc(code)
             except LcscError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             item = Item(
@@ -555,9 +539,8 @@ def replace_line(
                 brand=info.get("brand") or "",
                 footprint=info.get("footprint") or "",
                 category=info.get("category") or "",
-                value=info.get("value") or "",
                 params=info.get("params") or "",
-                specs=dump_specs(catalog.extract(info.get("category") or "", parse_params(info.get("params") or ""))),
+                specs=dump_specs(info.get("specs") or {}),
                 datasheet_url=info.get("datasheet_url") or "",
                 unit_price=info.get("unit_price"),
                 quantity=0,
@@ -569,7 +552,6 @@ def replace_line(
     item.quantity = quantity_before
     db.commit()
     return line_out(line)
-
 
 @router.post("/{project_id}/lines/{line_id}/accept", response_model=LineOut)
 def accept_line(
@@ -627,10 +609,9 @@ def adopt_line(
         raise HTTPException(status_code=404, detail="明细不存在")
     if not (line.lcsc_code or "").strip():
         raise HTTPException(status_code=400, detail="该明细没有立创编号")
-    catalog = load_catalog(db, user.id)
     warning = ""
     try:
-        info = fetch_lcsc(line.lcsc_code, catalog, user_id=user.id)
+        info = fetch_lcsc(line.lcsc_code, user_id=user.id)
     except LcscError:
         info = {
             "lcsc_code": line.lcsc_code,
@@ -639,12 +620,10 @@ def adopt_line(
             "brand": line.brand,
             "footprint": line.footprint,
             "category": line.category,
-            "value": line.value,
             "params": line.params,
-            "specs": catalog.extract(line.category or "", parse_params(line.params or "")),
+            "specs": {},
             "datasheet_url": "",
             "image_url": "",
-            "mall_stock": None,
             "mall_price": "",
         }
         warning = "立创查询失败，已用 BOM 中的字段预填，请核对后手填"
@@ -655,10 +634,9 @@ def adopt_line(
         brand=info.get("brand") or "",
         footprint=info.get("footprint") or "",
         category=info.get("category") or "",
-        value=info.get("value") or "",
         params=info.get("params") or "",
-        specs=info.get("specs") or {},
         datasheet_url=info.get("datasheet_url") or "",
+        specs=info.get("specs") or {},
         image_url=info.get("image_url") or "",
         quantity=0,
         unit_price=info.get("unit_price"),

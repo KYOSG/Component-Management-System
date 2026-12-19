@@ -37,8 +37,7 @@ from app.services.lcsc import LcscError, fetch_lcsc
 from app.services.lcsc_refresh import BUSY_DETAIL, kick_refresh, queue_items, refresh_counts
 from app.services.order_import import OrderError, already_imported, apply_order, build_preview, parse_order
 from app.services.search import item_view, plan_query
-from app.services.spec_config import load_catalog
-from app.services.specs import SpecCatalog, SpecValidationError, dump_specs, load_specs
+from app.services.specs import dump_specs, load_specs
 from app.services.stock import (
     StockError,
     checkout_location,
@@ -55,7 +54,7 @@ router = APIRouter(prefix="/api/items", tags=["items"])
 
 LOW_STOCK = and_(Item.min_stock > 0, Item.quantity < Item.min_stock)
 EXPORT_HEADERS = (
-    "立创编号", "厂家型号", "商品名称", "品牌", "封装", "类目", "值", "规格", "参数",
+    "立创编号", "厂家型号", "物料名", "品牌", "封装", "品类", "自定义字段", "物料描述",
     "库存", "低库存阈值", "低库存", "单价", "金额", "存放位置", "手册", "备注", "更新时间",
 )
 
@@ -69,7 +68,7 @@ def raise_stock(exc: StockError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-def item_out(item: Item, catalog: SpecCatalog, locations) -> ItemOut:
+def item_out(item: Item, locations) -> ItemOut:
     price = item.unit_price
     return ItemOut(
         id=item.id,
@@ -78,12 +77,11 @@ def item_out(item: Item, catalog: SpecCatalog, locations) -> ItemOut:
         name=item.name or "",
         brand=item.brand or "",
         footprint=item.footprint or "",
-        category=item.category or "",
-        value=item.value or "",
-        params=item.params or "",
-        specs=catalog.present(item.category or "", load_specs(item.specs), item.params or ""),
-        quantity=item.quantity or 0,
+        category=(item.category or "").strip(),
         min_stock=item.min_stock or 0,
+        params=item.params or "",
+        quantity=item.quantity or 0,
+        specs=load_specs(item.specs),
         low_stock=is_low_stock(item),
         unit_price=price,
         total_value=line_value(item.quantity or 0, price),
@@ -98,16 +96,16 @@ def item_out(item: Item, catalog: SpecCatalog, locations) -> ItemOut:
     )
 
 
-def present_items(db: Session, items: list[Item], catalog: SpecCatalog) -> list[ItemOut]:
+def present_items(db: Session, items: list[Item]) -> list[ItemOut]:
     views = location_views(db, [item.id for item in items])
-    return [item_out(item, catalog, views.get(item.id, [])) for item in items]
+    return [item_out(item, views.get(item.id, [])) for item in items]
 
 
-def present_item(db: Session, item: Item, catalog: SpecCatalog) -> ItemOut:
-    return present_items(db, [item], catalog)[0]
+def present_item(db: Session, item: Item) -> ItemOut:
+    return present_items(db, [item])[0]
 
 
-def apply_fields(db: Session, user: User, item: Item, data: ItemIn, catalog: SpecCatalog) -> None:
+def apply_fields(db: Session, user: User, item: Item, data: ItemIn) -> None:
     code = clean_code(data.lcsc_code)
     if code:
         taken = db.scalar(
@@ -125,17 +123,14 @@ def apply_fields(db: Session, user: User, item: Item, data: ItemIn, catalog: Spe
     item.brand = data.brand.strip()
     item.footprint = data.footprint.strip()
     item.category = data.category.strip()
-    item.value = data.value.strip()
     item.params = data.params.strip()
-    try:
-        item.specs = dump_specs(catalog.clean(item.category, data.specs, strict=True))
-    except SpecValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     item.min_stock = data.min_stock
     item.unit_price = data.unit_price
     item.datasheet_url = data.datasheet_url.strip()
     item.remark = data.remark.strip()
     item.lcsc_sync_status = "idle"
+    if "specs" in data.model_fields_set:
+        item.specs = dump_specs(data.specs)
     item.lcsc_sync_error = ""
     item.updated_at = utcnow()
 
@@ -157,7 +152,7 @@ def _field_filters(user: User, fields: dict[str, str], low_stock: bool) -> list:
     ):
         text = (fields.get(key) or "").strip()
         if text:
-            filters.append(contains(column, text))
+            filters.append(func.trim(column) == text if key == "category" else contains(column, text))
     if low_stock:
         filters.append(LOW_STOCK)
     return filters
@@ -166,14 +161,13 @@ def _field_filters(user: User, fields: dict[str, str], low_stock: bool) -> list:
 def find_items(
     db: Session,
     user: User,
-    catalog: SpecCatalog,
     q: str,
     fields: dict[str, str],
     low_stock: bool,
 ) -> tuple[list[Item], list[SearchHint]]:
     filters = _field_filters(user, fields, low_stock)
-    rows = list(db.scalars(select(Item).where(*filters).order_by(Item.id.desc())).all())
-    plan = plan_query(q, [category.name for category in catalog.categories])
+    rows = list(db.scalars(select(Item).where(*filters).order_by(Item.id.desc())))
+    plan = plan_query(q, categories(user, db) if q else [])
     if not plan:
         return rows, []
     hits = [item for item in rows if plan.matches(item_view(item, load_specs(item.specs)))]
@@ -182,6 +176,14 @@ def find_items(
 
 def low_stock_count(db: Session, user_id: int) -> int:
     return db.scalar(select(func.count()).select_from(Item).where(Item.user_id == user_id, LOW_STOCK)) or 0
+
+@router.get("/categories")
+def categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[str]:
+    category = func.trim(Item.category)
+    return list(db.scalars(select(category).where(
+        Item.user_id == user.id, category != ""
+    ).distinct().order_by(category)))
+
 
 
 @router.get("", response_model=ItemPage)
@@ -199,15 +201,14 @@ def list_items(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemPage:
-    catalog = load_catalog(db, user.id)
     fields = {"lcsc_code": lcsc_code, "mpn": mpn, "name": name, "footprint": footprint, "category": category, "remark": remark}
-    rows, hints = find_items(db, user, catalog, q, fields, low_stock)
+    rows, hints = find_items(db, user, q, fields, low_stock)
     start = (page - 1) * page_size
     return ItemPage(
         total=len(rows),
         page=page,
         page_size=page_size,
-        items=present_items(db, rows[start : start + page_size], catalog),
+        items=present_items(db, rows[start : start + page_size]),
         hints=hints,
         low_stock_count=low_stock_count(db, user.id),
     )
@@ -223,20 +224,15 @@ def _place_label(place: LocationOut) -> str:
     return f"{where} ×{place.quantity}"
 
 
-def _spec_text(catalog: SpecCatalog, item: Item, shown: dict[str, str]) -> str:
-    labels = {field.key: field.label for field in catalog.fields_for(item.category or "")}
-    return "；".join(f"{labels.get(key, key)}: {value}" for key, value in shown.items())
 
 
 def _safe_cell(value):
-    # 防止表格把以 = + - @ 开头的文本当成公式执行。
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
 
 
-def _export_row(catalog: SpecCatalog, item: Item, places: list[LocationOut]) -> list:
-    shown = catalog.present(item.category or "", load_specs(item.specs), item.params or "")
+def _export_row(item: Item, places: list[LocationOut]) -> list:
     record = (
         item.lcsc_code or "",
         item.mpn or "",
@@ -244,8 +240,7 @@ def _export_row(catalog: SpecCatalog, item: Item, places: list[LocationOut]) -> 
         item.brand or "",
         item.footprint or "",
         item.category or "",
-        item.value or "",
-        _spec_text(catalog, item, shown),
+        dump_specs(load_specs(item.specs)),
         item.params or "",
         item.quantity or 0,
         item.min_stock or 0,
@@ -273,16 +268,15 @@ def export_items(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
-    catalog = load_catalog(db, user.id)
     fields = {"lcsc_code": lcsc_code, "mpn": mpn, "name": name, "footprint": footprint, "category": category, "remark": remark}
-    rows, _hints = find_items(db, user, catalog, q, fields, low_stock)
+    rows, _hints = find_items(db, user, q, fields, low_stock)
     views = location_views(db, [item.id for item in rows])
     book = Workbook()
     sheet = book.active
     sheet.title = "物料库"
     sheet.append(EXPORT_HEADERS)
     for item in rows:
-        sheet.append(_export_row(catalog, item, views.get(item.id, [])))
+        sheet.append(_export_row(item, views.get(item.id, [])))
     sheet.freeze_panes = "A2"
     buffer = io.BytesIO()
     book.save(buffer)
@@ -325,9 +319,8 @@ def preview_order(
     db: Session = Depends(get_db),
 ) -> OrderPreviewOut:
     filename, data = _upload_bytes(file)
-    catalog = load_catalog(db, user.id)
     try:
-        parsed = parse_order(filename, data, catalog)
+        parsed = parse_order(filename, data)
     except OrderError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     codes = [line.lcsc_code for line in parsed.lines if line.lcsc_code]
@@ -347,9 +340,8 @@ def commit_order(
 ) -> OrderCommitOut:
     if not body.lines:
         raise HTTPException(status_code=400, detail="没有可入库的发货明细")
-    catalog = load_catalog(db, user.id)
     try:
-        result = apply_order(db, user.id, catalog, body.order_no, body.lines)
+        result = apply_order(db, user.id, body.order_no, body.lines)
     except OrderError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     refresh_queued = 0
@@ -467,12 +459,11 @@ def create_from_lcsc(
     code = clean_code(body.lcsc_code)
     if not code:
         raise HTTPException(status_code=400, detail="请填写立创编号")
-    catalog = load_catalog(db, user.id)
     found = db.scalar(select(Item).where(Item.user_id == user.id, Item.lcsc_code == code))
     if found is not None:
-        return present_item(db, found, catalog)
+        return present_item(db, found)
     try:
-        info = fetch_lcsc(code, catalog, user_id=user.id)
+        info = fetch_lcsc(code, user_id=user.id)
     except LcscError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     item = Item(
@@ -483,9 +474,8 @@ def create_from_lcsc(
         brand=info.get("brand") or "",
         footprint=info.get("footprint") or "",
         category=info.get("category") or "",
-        value=info.get("value") or "",
         params=info.get("params") or "",
-        specs=dump_specs(catalog.clean(info.get("category") or "", info.get("specs") or {}, strict=False)),
+        specs=dump_specs(info.get("specs") or {}),
         datasheet_url=info.get("datasheet_url") or "",
         unit_price=info.get("unit_price"),
         quantity=0,
@@ -495,7 +485,7 @@ def create_from_lcsc(
     assign_image(item, info.get("image_url") or "")
     db.commit()
     db.refresh(item)
-    return present_item(db, item, catalog)
+    return present_item(db, item)
 
 
 @router.get("/{item_id}", response_model=ItemOut)
@@ -503,7 +493,7 @@ def get_item(item_id: int, user: User = Depends(get_current_user), db: Session =
     item = db.scalar(select(Item).where(Item.id == item_id, Item.user_id == user.id))
     if item is None:
         raise HTTPException(status_code=404, detail="物料不存在")
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)
 
 
 @router.post("", response_model=ItemOut)
@@ -512,9 +502,8 @@ def create_item(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemOut:
-    catalog = load_catalog(db, user.id)
     item = Item(user_id=user.id, quantity=0)
-    apply_fields(db, user, item, body, catalog)
+    apply_fields(db, user, item, body)
     db.add(item)
     db.flush()
     try:
@@ -524,8 +513,7 @@ def create_item(
     assign_image(item, body.image_url)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, catalog)
-
+    return present_item(db, item)
 
 @router.put("/{item_id}", response_model=ItemOut)
 def update_item(
@@ -534,13 +522,12 @@ def update_item(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ItemOut:
-    catalog = load_catalog(db, user.id)
     item = db.scalar(select(Item).where(Item.id == item_id, Item.user_id == user.id))
     if item is None:
         raise HTTPException(status_code=404, detail="物料不存在")
     if (item.lcsc_sync_status or "") in ("queued", "running"):
         raise HTTPException(status_code=409, detail=BUSY_DETAIL)
-    apply_fields(db, user, item, body, catalog)
+    apply_fields(db, user, item, body)
     try:
         set_total_quantity(db, user.id, item, body.quantity)
     except StockError as exc:
@@ -548,7 +535,7 @@ def update_item(
     assign_image(item, body.image_url)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, catalog)
+    return present_item(db, item)
 
 
 @router.delete("/{item_id}")
@@ -579,7 +566,7 @@ def unbox_item_route(
     unbox_item(db, item)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)
 
 
 @router.post("/{item_id}/checkout", response_model=ItemOut)
@@ -605,4 +592,4 @@ def checkout_item(
     finalize_group(db, group)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)

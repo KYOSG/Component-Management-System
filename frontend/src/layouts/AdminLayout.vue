@@ -12,7 +12,6 @@ const isAdmin = ref(false)
 const active = computed(() => {
   if (route.path.startsWith('/projects')) return '/projects'
   if (route.path.startsWith('/users')) return '/users'
-  if (route.path.startsWith('/settings/categories')) return '/settings/categories'
   if (route.path.startsWith('/settings')) return '/settings'
   return route.path
 })
@@ -88,14 +87,10 @@ function onUserCommand(command) {
           <el-icon><User /></el-icon>
           <span>账户管理</span>
         </el-menu-item>
-        <el-sub-menu index="settings">
-          <template #title>
-            <el-icon><Setting /></el-icon>
-            <span>系统配置</span>
-          </template>
-          <el-menu-item v-if="isAdmin" index="/settings">基本设置</el-menu-item>
-          <el-menu-item index="/settings/categories">参数配置</el-menu-item>
-        </el-sub-menu>
+        <el-menu-item v-if="isAdmin" index="/settings">
+          <el-icon><Setting /></el-icon>
+          <span>系统配置</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

@@ -9,23 +9,13 @@ from sqlalchemy.orm import Session
 from app.models import Item, StockEvent, StockEventGroup
 from app.schemas import OrderLineIn
 from app.services.bom import BomError, read_matrices
-from app.services.search import earliest_quantity, format_quantity, normalize_text
-from app.services.specs import SpecCatalog, dump_specs
 from app.services.stock import change_quantity, create_group, finalize_group
 
-_NOMINAL_UNITS = frozenset({"ohm", "F", "H"})
-_HZ = re.compile(r"(?<![0-9A-Za-z./])(\d+(?:\.\d+)?)\s*([kKmMgG])?[Hh][Zz](?![0-9A-Za-z])")
-_TOLERANCE = re.compile(r"(?:±|\+/-)\s*\d+(?:\.\d+)?\s*%")
-_POWER = re.compile(r"(?<![A-Za-z])(\d+(?:\.\d+)?)\s*([mM]?[Ww])(?![A-Za-z])")
-_VOLTAGE = re.compile(r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*([mMkK]?[Vv])(?![A-Za-z])")
 _ORDER_NO = re.compile(r"SO\d+", re.IGNORECASE)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _EMPTY_CODE = {"", "-", "—", "无", "NONE", "NULL"}
 _WITHHOLD = {"是", "不发", "不发货", "y", "yes", "true"}
 _SKIP_TOTALS = {"合计", "总计", "小计"}
-_OHM_BLOCK = ("磁珠", "滤波", "共模", "电感")
-_VALUE_LABEL = {"resistor": "阻值", "capacitor": "容值", "inductor": "电感值"}
-_SI = {"": 1.0, "k": 1e3, "K": 1e3, "m": 1e-3, "M": 1e6, "g": 1e9, "G": 1e9}
 
 
 class OrderError(Exception):
@@ -41,7 +31,6 @@ class OrderLine:
     brand: str = ""
     footprint: str = ""
     category: str = ""
-    value: str = ""
     params: str = ""
     specs: dict[str, str] = field(default_factory=dict)
     ordered_qty: int = 0
@@ -67,7 +56,6 @@ class PreviewLine:
     brand: str
     footprint: str
     category: str
-    value: str
     ordered_qty: int
     ship_qty: int
     unit_price: float | None
@@ -103,7 +91,7 @@ def order_note(order_no: str) -> str:
     return "订单入库"
 
 
-def parse_order(filename: str, data: bytes, catalog: SpecCatalog) -> ParsedOrder:
+def parse_order(filename: str, data: bytes) -> ParsedOrder:
     try:
         matrices = read_matrices(filename, data)
     except BomError as exc:
@@ -111,7 +99,7 @@ def parse_order(filename: str, data: bytes, catalog: SpecCatalog) -> ParsedOrder
     saw_header = False
     best: ParsedOrder | None = None
     for matrix in matrices:
-        parsed = _parse_matrix(matrix, filename, catalog)
+        parsed = _parse_matrix(matrix, filename)
         if parsed is None:
             continue
         saw_header = True
@@ -158,7 +146,6 @@ def build_preview(parsed: ParsedOrder, quantities: dict[str, int]) -> OrderPrevi
                 brand=line.brand,
                 footprint=line.footprint,
                 category=line.category,
-                value=line.value,
                 ordered_qty=line.ordered_qty,
                 ship_qty=line.ship_qty,
                 unit_price=line.unit_price,
@@ -182,7 +169,6 @@ def build_preview(parsed: ParsedOrder, quantities: dict[str, int]) -> OrderPrevi
 def apply_order(
     db: Session,
     user_id: int,
-    catalog: SpecCatalog,
     order_no: str,
     lines: list[OrderLineIn],
 ) -> ApplyResult:
@@ -208,7 +194,6 @@ def apply_order(
         if code:
             item = db.scalar(select(Item).where(Item.user_id == user_id, Item.lcsc_code == code))
         if item is None:
-            category, value, params, specs = describe_product(name, catalog)
             item = Item(
                 user_id=user_id,
                 lcsc_code=code or None,
@@ -216,10 +201,6 @@ def apply_order(
                 name=name,
                 brand=brand,
                 footprint=footprint,
-                category=_clip(category, 255),
-                value=_clip(value, 255),
-                params=params,
-                specs=dump_specs(specs),
                 unit_price=line.unit_price,
                 quantity=0,
             )
@@ -231,10 +212,7 @@ def apply_order(
             stocked += 1
             item_is_new = False
         change_quantity(
-            db,
-            user_id,
-            item,
-            line.ship_qty,
+            db, user_id, item, line.ship_qty,
             positive="stock_in",
             note="新建物料" if item_is_new else "补充库存",
             group_id=group.id,
@@ -268,16 +246,7 @@ def already_imported(db: Session, user_id: int, order_no: str) -> bool:
     return found is not None
 
 
-def describe_product(name: str, catalog: SpecCatalog) -> tuple[str, str, str, dict[str, str]]:
-    unit, number = _nominal(name)
-    value = _format_nominal(unit, number) if unit else ""
-    category = _category(catalog, name, unit)
-    kind = _kind(unit, category)
-    params, specs = _details(catalog, category, kind, name, value)
-    return category, value, params, specs
-
-
-def _parse_matrix(matrix: list[list[str]], filename: str, catalog: SpecCatalog) -> ParsedOrder | None:
+def _parse_matrix(matrix: list[list[str]], filename: str) -> ParsedOrder | None:
     header_index = _find_header(matrix)
     if header_index is None:
         return None
@@ -298,17 +267,13 @@ def _parse_matrix(matrix: list[list[str]], filename: str, catalog: SpecCatalog) 
             continue
         if not any((code, mpn, name)):
             continue
-        withheld = _withhold(_pick(row, columns, "是否不发此货"))
-        if withheld:
-            skip = True
-            reason = "不发此货"
+        if _pick(row, columns, "是否不发此货").lower() in _WITHHOLD:
+            skip, reason = True, "不发此货"
         elif ship <= 0:
-            skip = True
-            reason = "发货数量为 0"
+            skip, reason = True, "发货数量为 0"
         else:
             skip = False
             reason = ""
-        category, value, params, specs = describe_product(name, catalog)
         serial = _count(_pick(row, columns, "序号"))
         lines.append(
             OrderLine(
@@ -318,10 +283,6 @@ def _parse_matrix(matrix: list[list[str]], filename: str, catalog: SpecCatalog) 
                 name=name,
                 brand=brand,
                 footprint=footprint,
-                category=category,
-                value=value,
-                params=params,
-                specs=specs,
                 ordered_qty=ordered,
                 ship_qty=ship,
                 unit_price=price,
@@ -334,127 +295,12 @@ def _parse_matrix(matrix: list[list[str]], filename: str, catalog: SpecCatalog) 
     return ParsedOrder(order_no=order_no, ordered_at=ordered_at, lines=lines)
 
 
-def _nominal(name: str) -> tuple[str, float]:
-    blob = normalize_text(name)
-    measure = earliest_quantity(blob, _NOMINAL_UNITS)
-    hz_value = _leading_hz(blob)
-    if measure and hz_value:
-        if measure[2] <= hz_value[2]:
-            return measure[0], measure[1]
-        return "Hz", hz_value[1]
-    if measure:
-        return measure[0], measure[1]
-    if hz_value:
-        return "Hz", hz_value[1]
-    return "", 0.0
-
-
-def _leading_hz(blob: str) -> tuple[str, float, int] | None:
-    # 只认写在名称开头的频率，避免 MCU 描述里的 “72 MHz CPU” 被当成标称值。
-    found = _HZ.search(blob)
-    if found is None:
-        return None
-    prefix = blob[: found.start()].strip()
-    if len(prefix) > 12 or any(mark in prefix for mark in "，,、;；"):
-        return None
-    number = float(found.group(1)) * _SI.get(found.group(2) or "", 1.0)
-    return "Hz", number, found.start()
-
-
-def _format_nominal(unit: str, number: float) -> str:
-    if unit == "ohm" and number == 0:
-        return "0Ω"
-    if unit == "Hz":
-        return _format_hz(number)
-    return format_quantity(unit, number)
-
-
-def _format_hz(number: float) -> str:
-    if number >= 1_000_000_000:
-        return _trim(number / 1_000_000_000) + "GHz"
-    if number >= 1_000_000:
-        return _trim(number / 1_000_000) + "MHz"
-    if number >= 1_000:
-        return _trim(number / 1_000) + "kHz"
-    return _trim(number) + "Hz"
-
-
-def _trim(number: float) -> str:
-    return f"{number:.4f}".rstrip("0").rstrip(".")
-
-
-def _category(catalog: SpecCatalog, name: str, unit: str) -> str:
-    if unit == "Hz":
-        return ""
-    if unit == "ohm":
-        if any(word in name for word in _OHM_BLOCK):
-            return ""
-        return _by_keyword(catalog, "电阻")
-    if unit == "F":
-        return _by_keyword(catalog, "电容")
-    if unit == "H":
-        return _by_keyword(catalog, "电感")
-    if unit:
-        return ""
-    mapped = catalog.map_category(name)
-    if mapped in {category.name for category in catalog.categories}:
-        return mapped
-    if "沟道" in name:
-        return _by_keyword(catalog, "mos")
-    return ""
-
-
-def _by_keyword(catalog: SpecCatalog, needle: str) -> str:
-    wanted = needle.lower()
-    for category in catalog.categories:
-        if category.name.lower() == wanted:
-            return category.name
-        if any(wanted in (keyword or "").lower() for keyword in category.lcsc_keywords):
-            return category.name
-    return ""
-
-
-def _kind(unit: str, category: str) -> str:
-    if not category:
-        return ""
-    if unit == "ohm":
-        return "resistor"
-    if unit == "F":
-        return "capacitor"
-    if unit == "H":
-        return "inductor"
-    return ""
-
-
-def _details(catalog: SpecCatalog, category: str, kind: str, name: str, value: str) -> tuple[str, dict[str, str]]:
-    pairs: list[tuple[str, str]] = []
-    label = _VALUE_LABEL.get(kind, "")
-    if label and value:
-        pairs.append((label, value))
-    if kind in {"resistor", "capacitor", "inductor"}:
-        tolerance = _TOLERANCE.search(name)
-        if tolerance:
-            pairs.append(("精度", re.sub(r"\s+", "", tolerance.group(0))))
-    if kind == "resistor":
-        power = _POWER.search(name)
-        if power:
-            pairs.append(("功率", f"{power.group(1)}{power.group(2)}"))
-    if kind == "capacitor":
-        voltage = _VOLTAGE.search(name)
-        if voltage:
-            pairs.append(("额定电压", f"{voltage.group(1)}{voltage.group(2)}"))
-    specs = catalog.extract(category, pairs) if category else {}
-    params = "；".join(f"{key}：{text}" for key, text in pairs)
-    return params, specs
-
-
 def _find_header(matrix: list[list[str]]) -> int | None:
     required = {"商品编号", "发货数量"}
     for index, row in enumerate(matrix[:80]):
         if required <= set(_headers(row)):
             return index
     return None
-
 
 def _headers(row: list[str]) -> dict[str, int]:
     found: dict[str, int] = {}
@@ -463,10 +309,6 @@ def _headers(row: list[str]) -> dict[str, int]:
         if key and key not in found:
             found[key] = index
     return found
-
-
-def _key(value: str) -> str:
-    return re.sub(r"\s+", "", (value or "").replace("\u3000", "").replace("\u00a0", "")).lower()
 
 
 def _pick(row: list[str], columns: dict[str, int], *names: str) -> str:
@@ -483,12 +325,10 @@ def _labeled(matrix: list[list[str]], header_index: int, label: str) -> str:
             text = cell.strip()
             for mark in ("：", ":"):
                 prefix = f"{label}{mark}"
-                if text.startswith(prefix) and text[len(prefix) :].strip():
-                    return text[len(prefix) :].strip()
+                if text.startswith(prefix) and text[len(prefix):].strip():
+                    return text[len(prefix):].strip()
             if text in {label, f"{label}：", f"{label}:"}:
-                if index + 1 < len(row):
-                    return row[index + 1].strip()
-                return ""
+                return row[index + 1].strip() if index + 1 < len(row) else ""
     return ""
 
 
@@ -497,11 +337,13 @@ def _order_from_name(filename: str) -> str:
     return found.group(0).upper() if found else ""
 
 
+def _key(value: str) -> str:
+    return re.sub(r"\s+", "", value or "").lower()
+
+
 def _code(value: str) -> str:
     text = (value or "").strip().upper()
-    if text in _EMPTY_CODE:
-        return ""
-    return text[:64]
+    return "" if text in _EMPTY_CODE else text[:64]
 
 
 def _clip(value: str, limit: int) -> str:
@@ -510,17 +352,9 @@ def _clip(value: str, limit: int) -> str:
 
 def _count(value: str) -> int:
     found = _NUMBER.search((value or "").replace(",", "").replace("，", ""))
-    if not found:
-        return 0
-    return int(round(float(found.group(0))))
+    return int(round(float(found.group(0)))) if found else 0
 
 
 def _money(value: str) -> float | None:
     found = _NUMBER.search((value or "").replace(",", "").replace("，", ""))
-    if not found:
-        return None
-    return round(float(found.group(0)), 6)
-
-
-def _withhold(value: str) -> bool:
-    return value.strip().lower() in _WITHHOLD
+    return round(float(found.group(0)), 6) if found else None

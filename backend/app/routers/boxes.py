@@ -9,10 +9,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Box, Item, ItemLocation, Project, ProjectLine, User
+from app.services.stock import StockError, is_low_stock, line_value, location_views, release_box
 from app.routers.items import item_out
 from app.schemas import BoxIn, BoxMapOut, BoxOut, CellOut, ItemOut, MapOut, MapStats, PlacedItemOut, ReelSlotOut
-from app.services.spec_config import load_catalog
-from app.services.stock import StockError, is_low_stock, line_value, location_views, release_box
 
 router = APIRouter(tags=["boxes"])
 
@@ -143,10 +142,9 @@ def inventory_map(
 ) -> MapOut:
     boxes = list(db.scalars(select(Box).where(Box.user_id == user.id).order_by(Box.id)).all())
     items = list(db.scalars(select(Item).where(Item.user_id == user.id).order_by(Item.id)).all())
-    catalog = load_catalog(db, user.id)
     views = location_views(db, [item.id for item in items])
-    shown = {item.id: item_out(item, catalog, views.get(item.id, [])) for item in items}
-    categories = sorted({item.category for item in items if item.category})
+    shown = {item.id: item_out(item, views.get(item.id, [])) for item in items}
+    categories = sorted({item.category for item in shown.values() if item.category})
     selected = category.strip()
     highlights = _highlights(db, user, project_id)
 

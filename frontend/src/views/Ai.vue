@@ -37,7 +37,7 @@ async function send() {
         <el-checkbox v-model="inventory" :disabled="busy">本次查询我的全库</el-checkbox>
         <el-button type="primary" :loading="busy" :disabled="!question.trim()" @click="send">发送</el-button>
       </div>
-      <small>{{ inventory ? '将向已配置的模型发送最多 8 条相关候选的型号、参数及库存等信息。' : '仅向已配置的模型发送本次问题。' }}</small>
+      <small>{{ inventory ? '将向已配置的模型发送最多 8 条相关候选的型号、物料描述及库存等信息。' : '仅向已配置的模型发送本次问题。' }}</small>
     </el-card>
     <div aria-live="polite">
       <el-card v-for="(entry, i) in messages" :key="messages.length - i" shadow="never">
@@ -49,7 +49,7 @@ async function send() {
           <article v-for="part in entry.candidates" :key="part.id">
             <strong>#{{ part.id }} · {{ part.mpn || '型号缺失' }} {{ part.code }}</strong>
             <div>{{ part.name }} {{ part.category }} · {{ part.footprint || '封装未知' }} · 库存 {{ part.quantity }}</div>
-            <div>{{ part.params || '暂无参数' }}</div>
+            <div>{{ part.params || '暂无物料描述' }}</div>
             <small>{{ part.risk }}</small>
           </article>
         </template>

@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http, { reportRequestError } from '../api'
 import { downloadFile, money, placeText } from '../format'
-import { filledSpecs, loadCatalog } from '../specCatalog'
+const categories = ref([])
 import ItemDrawer from '../components/ItemDrawer.vue'
 import OrderImportDialog from '../components/OrderImportDialog.vue'
 
@@ -65,8 +65,11 @@ async function load(options) {
   if (!silent) loading.value = true
   let ok = false
   try {
-    if (!silent) await loadCatalog(true)
-    const { data } = await http.get('/items', { params: filters })
+    const [{ data }, catalog] = await Promise.all([
+      http.get('/items', { params: filters }),
+      http.get('/items/categories'),
+    ])
+    categories.value = catalog.data
     rows.value = data.items
     total.value = data.total
     hints.value = data.hints || []
@@ -138,7 +141,7 @@ async function refreshSelected() {
   const extra = skipped ? `另外 ${skipped} 条没有立创编号，会跳过。` : ''
   try {
     await ElMessageBox.confirm(
-      `将按立创编号更新选中的 ${chosen.length} 条物料：型号、名称、品牌、封装、类目、标称值、参数、规格、数据手册和图片。已有单价、库存、存放位置、备注和低库存阈值会保留；还没有单价的，会填入立创参考价。${extra}查询在后台进行，大约每分钟不超过 30 条，两次查询之间随机间隔。每条物料更新结束前，不能再次查询或编辑它的字段。`,
+      `将按立创编号更新选中的 ${chosen.length} 条物料：型号、名称、品牌、封装、品类、物料描述、自定义字段、数据手册和图片。已有单价、库存、存放位置、备注和低库存阈值会保留；还没有单价的，会填入立创参考价。${extra}查询在后台进行，大约每分钟不超过 30 条，两次查询之间随机间隔。每条物料更新结束前，不能再次查询或编辑它的字段。`,
       '更新选中物料',
       { type: 'warning', confirmButtonText: '开始更新', cancelButtonText: '取消' },
     )
@@ -277,7 +280,11 @@ onBeforeUnmount(() => window.clearTimeout(pollTimer))
             <el-form-item label="厂家型号"><el-input v-model="filters.mpn" clearable /></el-form-item>
             <el-form-item label="商品名称"><el-input v-model="filters.name" clearable /></el-form-item>
             <el-form-item label="封装"><el-input v-model="filters.footprint" clearable /></el-form-item>
-            <el-form-item label="类目"><el-input v-model="filters.category" clearable /></el-form-item>
+            <el-form-item label="品类">
+              <el-select v-model="filters.category" clearable filterable placeholder="全部品类">
+                <el-option v-for="name in categories" :key="name" :value="name" :label="name" />
+              </el-select>
+            </el-form-item>
             <el-form-item label="备注"><el-input v-model="filters.remark" clearable /></el-form-item>
           </div>
         </el-collapse-transition>
@@ -358,18 +365,11 @@ onBeforeUnmount(() => window.clearTimeout(pollTimer))
         <el-table-column prop="footprint" label="封装" align="center" header-align="center">
           <template #default="{ row }">{{ row.footprint || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="value" label="标称值" align="center" header-align="center">
-          <template #default="{ row }"><strong v-if="row.value">{{ row.value }}</strong><span v-else>—</span></template>
+        <el-table-column prop="name" label="物料名" align="center" header-align="center">
+          <template #default="{ row }">{{ row.name || '—' }}</template>
         </el-table-column>
-        <el-table-column label="参数(仅显示指定字段)" align="center" header-align="center">
-          <template #default="{ row }">
-            <template v-if="filledSpecs(row).length">
-              <div v-for="field in filledSpecs(row)" :key="field.key" class="spec-line">
-                <span class="muted">{{ field.label }}</span> {{ field.value }}
-              </div>
-            </template>
-            <span v-else>—</span>
-          </template>
+        <el-table-column prop="params" label="物料描述" align="center" header-align="center" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.params || '—' }}</template>
         </el-table-column>
         <el-table-column prop="quantity" label="库存" align="center" header-align="center">
           <template #default="{ row }">

@@ -14,7 +14,6 @@ import Consumption from '../views/Consumption.vue'
 import OrderLogs from '../views/OrderLogs.vue'
 import Users from '../views/Users.vue'
 import Settings from '../views/Settings.vue'
-import SpecCategories from '../views/SpecCategories.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -37,8 +36,6 @@ const router = createRouter({
         { path: 'order-logs', component: OrderLogs, meta: { title: '订单导入日志' } },
         { path: 'users', component: Users, meta: { title: '账户管理', admin: true } },
         { path: 'settings', component: Settings, meta: { title: '系统配置', admin: true } },
-        { path: 'settings/categories', component: SpecCategories, meta: { title: '参数配置' } },
-        { path: 'categories', redirect: '/settings/categories' },
       ],
     },
   ],

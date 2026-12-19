@@ -20,8 +20,7 @@ import app.database as database
 from app.models import Item, utcnow
 from app.services.images import assign_image
 from app.services.lcsc import fetch_lcsc
-from app.services.spec_config import load_catalog
-from app.services.specs import SpecCatalog, dump_specs
+from app.services.specs import dump_specs
 
 logger = logging.getLogger(__name__)
 
@@ -211,16 +210,15 @@ def _clip(value, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-def _apply_product(item: Item, info: dict, catalog: SpecCatalog) -> None:
+def _apply_product(item: Item, info: dict) -> None:
     item.mpn = _clip(info.get("mpn"), 255)
     item.name = _clip(info.get("name"), 255)
     item.brand = _clip(info.get("brand"), 255)
     item.footprint = _clip(info.get("footprint"), 255)
     item.category = _clip(info.get("category"), 255)
-    item.value = _clip(info.get("value"), 255)
     item.params = str(info.get("params") or "")
-    specs = info.get("specs") if isinstance(info.get("specs"), dict) else {}
-    item.specs = dump_specs(catalog.clean(item.category, specs, strict=False))
+    if info.get("specs"):
+        item.specs = dump_specs(info["specs"])
     item.datasheet_url = str(info.get("datasheet_url") or "")
     price = info.get("unit_price")
     if item.unit_price is None and isinstance(price, (int, float)) and not isinstance(price, bool):
@@ -249,7 +247,6 @@ def perform_refresh(item_id: int) -> None:
     db = database.SessionLocal()
     code = ""
     user_id = 0
-    catalog: SpecCatalog | None = None
     try:
         item = db.get(Item, item_id)
         if item is None or item.lcsc_sync_status != QUEUED:
@@ -264,14 +261,11 @@ def perform_refresh(item_id: int) -> None:
         item.lcsc_sync_status = RUNNING
         item.lcsc_sync_error = ""
         db.commit()
-        catalog = load_catalog(db, user_id)
     finally:
         db.close()
 
-    if catalog is None or not code:
-        return
     try:
-        info = fetch_lcsc(code, catalog, user_id=user_id)
+        info = fetch_lcsc(code, user_id=user_id)
     except Exception:
         logger.warning("立创资料更新失败 item=%s code=%s", item_id, code, exc_info=True)
         _mark(item_id, FAILED, "立创查询失败，可稍后重试")
@@ -282,7 +276,7 @@ def perform_refresh(item_id: int) -> None:
         item = db.get(Item, item_id)
         if item is None or item.lcsc_sync_status != RUNNING:
             return
-        _apply_product(item, info, catalog)
+        _apply_product(item, info)
         item.lcsc_sync_status = IDLE
         item.lcsc_sync_error = ""
         db.commit()

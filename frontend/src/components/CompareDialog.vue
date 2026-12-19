@@ -25,7 +25,7 @@ const IDENTITY = [
   { key: 'brand', label: '品牌' },
   { key: 'category', label: '类目' },
   { key: 'footprint', label: '封装' },
-  { key: 'value', label: '标称值' },
+  { key: 'params', label: '物料描述' },
 ]
 
 function blank(value) {
@@ -37,43 +37,8 @@ function show(value) {
   return blank(value) ? '' : String(value).trim()
 }
 
-function normKey(value) {
-  return String(value || '')
-    .replace(/\s+/g, '')
-    .replace(/（/g, '(')
-    .replace(/）/g, ')')
-    .toLowerCase()
-}
-
 function normVal(value) {
   return show(value).replace(/\s+/g, '').toLowerCase()
-}
-
-function parseParams(text) {
-  const source = String(text || '').trim()
-  if (!source) return []
-  const rows = []
-  for (const chunk of source.split(/[;；]+/)) {
-    const part = chunk.trim()
-    if (!part) continue
-    const marks = []
-    const re = /(?:^|\s)([^:：\s][^:：]*?)[:：]\s*/g
-    let match = re.exec(part)
-    while (match) {
-      const key = match[1].trim()
-      if (key) marks.push({ key, valueAt: match.index + match[0].length, keyAt: match.index })
-      match = re.exec(part)
-    }
-    if (!marks.length) {
-      rows.push({ label: '说明', value: part })
-      continue
-    }
-    marks.forEach((mark, index) => {
-      const end = index + 1 < marks.length ? marks[index + 1].keyAt : part.length
-      rows.push({ label: mark.key, value: part.slice(mark.valueAt, end).trim() })
-    })
-  }
-  return rows
 }
 
 function stateOf(left, right) {
@@ -90,7 +55,7 @@ const replacementReason = computed(() => (props.line?.reason === '立创编号�
 
 const headline = computed(() => {
   const line = props.line || {}
-  const title = show(line.value) || show(line.mpn) || show(line.product_name) || '未填写标称值'
+  const title = show(line.product_name) || show(line.mpn) || show(line.lcsc_code) || '未命名物料'
   const bits = [show(line.category), show(line.mpn) && show(line.mpn) !== title ? show(line.mpn) : ''].filter(Boolean)
   return { title, bits: bits.join(' · ') }
 })
@@ -98,7 +63,7 @@ const headline = computed(() => {
 const stockHeadline = computed(() => {
   const item = picked.value
   if (!item) return null
-  const title = show(item.value) || show(item.mpn) || show(item.name) || '未命名物料'
+  const title = show(item.name) || show(item.mpn) || show(item.lcsc_code) || '未命名物料'
   const bits = [show(item.category), show(item.mpn) && show(item.mpn) !== title ? show(item.mpn) : ''].filter(Boolean)
   return { title, bits: bits.join(' · ') }
 })
@@ -135,33 +100,14 @@ const rows = computed(() => {
     if (!state) return
     list.push({ group: '基本信息', label: field.label, left: show(left), right: show(right), state })
   })
-  const seen = new Map()
-  parseParams(line.params).forEach((row) => {
-    const key = normKey(row.label)
-    if (!key) return
-    seen.set(key, { label: row.label.replace(/\s+/g, ''), left: show(row.value), right: '' })
-  })
-  if (item) {
-    parseParams(item.params).forEach((row) => {
-      const key = normKey(row.label)
-      if (!key) return
-      const current = seen.get(key)
-      if (current) current.right = show(row.value)
-      else seen.set(key, { label: row.label.replace(/\s+/g, ''), left: '', right: show(row.value) })
-    })
+  for (const [label, right] of Object.entries(item?.specs || {})) {
+    list.push({ group: '自定义字段', label, left: '', right, state: 'missing' })
   }
-  seen.forEach((row) => {
-    const identity = list.find((itemRow) => normKey(itemRow.label) === normKey(row.label))
-    if (identity && normVal(identity.left) === normVal(row.left) && normVal(identity.right) === normVal(row.right)) return
-    const state = item ? stateOf(row.left, row.right) : (row.left ? 'bom' : '')
-    if (!state) return
-    list.push({ group: '参数', ...row, state })
-  })
   return list
 })
 
 const groups = computed(() => {
-  const order = ['基本信息', '参数']
+  const order = ['基本信息', '自定义字段']
   return order
     .map((name) => ({ name, rows: rows.value.filter((row) => row.group === name) }))
     .filter((group) => group.rows.length)
@@ -321,7 +267,7 @@ async function confirmReplace() {
         @click="choose(row)"
       >
         <b>{{ row.lcsc_code || row.mpn || row.name || '未命名' }}</b>
-        <span>{{ [row.category, row.value, row.footprint].filter(Boolean).join(' · ') || row.mpn || '—' }}</span>
+        <span>{{ [row.category, row.name, row.footprint].filter(Boolean).join(' · ') || row.mpn || '—' }}</span>
         <em>库存 {{ row.quantity }}</em>
       </button>
     </div>
@@ -360,7 +306,7 @@ async function confirmReplace() {
       <em v-for="risk in line.risks || []" :key="risk">{{ risk }}</em>
     </div>
 
-    <div class="cmp-summary">{{ picked ? summary : 'BOM 参数' }}</div>
+    <div class="cmp-summary">{{ picked ? summary : 'BOM 物料详情' }}</div>
     <div class="cmp-table" :class="{ solo: !picked }">
       <div class="cmp-head">
         <span>字段</span>

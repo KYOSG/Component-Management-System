@@ -8,7 +8,6 @@ from app.deps import get_current_user
 from app.models import User
 from app.routers.items import present_item, raise_stock
 from app.schemas import ItemOut, TransferIn
-from app.services.spec_config import load_catalog
 from app.services.stock import StockError, transfer
 
 router = APIRouter(tags=["transfer"])
@@ -36,4 +35,4 @@ def transfer_stock(
         raise_stock(exc)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)

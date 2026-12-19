@@ -35,9 +35,9 @@ def candidates(db, uid, question):
     words = {w for w in terms if not ratings(w) and not w.isdigit()}
     chinese = set(re.findall(r'(?=([一-鿿]{2}))', query))
     stmt = select(Item.id, Item.mpn, Item.lcsc_code, Item.name, Item.category, Item.footprint,
-                  Item.value, Item.params, Item.specs, Item.quantity).where(Item.user_id == uid)
+                  Item.params, Item.specs, Item.quantity).where(Item.user_id == uid)
     for item in db.execute(stmt.execution_options(yield_per=250)):
-        params = '；'.join(x for x in (item.value, item.params, item.specs) if x and x != '{}')
+        params = '；'.join(x for x in (item.params, item.specs) if x and x != '{}')
         text = ' '.join((item.name, item.category, params, item.footprint, item.mpn,
                          item.lcsc_code or '')).lower().replace('schottky', '肖特基')
         exact = any(x and x.lower() in terms for x in (item.mpn, item.lcsc_code))

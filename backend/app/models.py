@@ -39,21 +39,8 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class SpecCategory(Base):
-    __tablename__ = "spec_categories"
-    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_spec_category_user_name"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    name: Mapped[str] = mapped_column(String(120))
-    lcsc_keywords: Mapped[str] = mapped_column(Text, default="[]")
-    fields: Mapped[str] = mapped_column(Text, default="[]")
-    sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 class Box(Base):
+    locations: Mapped[list[ItemLocation]] = relationship(back_populates="box")
     __tablename__ = "boxes"
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_box_user_name"),)
 
@@ -67,10 +54,9 @@ class Box(Base):
     remark: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
-    locations: Mapped[list[ItemLocation]] = relationship(back_populates="box")
-
 
 class Item(Base):
+    locations: Mapped[list[ItemLocation]] = relationship(back_populates="item", cascade="all, delete-orphan")
     __tablename__ = "items"
     __table_args__ = (UniqueConstraint("user_id", "lcsc_code", name="uq_item_user_lcsc"),)
 
@@ -82,7 +68,6 @@ class Item(Base):
     brand: Mapped[str] = mapped_column(String(255), default="")
     footprint: Mapped[str] = mapped_column(String(255), default="")
     category: Mapped[str] = mapped_column(String(255), default="")
-    value: Mapped[str] = mapped_column(String(255), default="")
     params: Mapped[str] = mapped_column(Text, default="")
     specs: Mapped[str] = mapped_column(Text, default="{}")
     quantity: Mapped[int] = mapped_column(Integer, default=0)
@@ -97,7 +82,6 @@ class Item(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
-    locations: Mapped[list[ItemLocation]] = relationship(back_populates="item", cascade="all, delete-orphan")
     events: Mapped[list[StockEvent]] = relationship(back_populates="item")
 
 
@@ -197,7 +181,6 @@ class ProjectLine(Base):
     mpn: Mapped[str] = mapped_column(String(255), default="")
     brand: Mapped[str] = mapped_column(String(255), default="")
     footprint: Mapped[str] = mapped_column(String(255), default="")
-    value: Mapped[str] = mapped_column(String(255), default="")
     params: Mapped[str] = mapped_column(Text, default="")
     product_name: Mapped[str] = mapped_column(String(255), default="")
     category: Mapped[str] = mapped_column(String(255), default="")

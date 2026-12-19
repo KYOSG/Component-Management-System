@@ -51,7 +51,6 @@ export function itemPayload(item, extra = {}) {
     brand: item.brand || '',
     footprint: item.footprint || '',
     category: item.category || '',
-    value: item.value || '',
     params: item.params || '',
     specs: { ...(item.specs || {}) },
     quantity: item.quantity || 0,

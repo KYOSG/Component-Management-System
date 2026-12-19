@@ -6,8 +6,6 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_FIELD_KEY = re.compile(r"^[a-z0-9_]{1,32}$")
-_FIELD_TYPES = {"text", "number", "select"}
 
 
 class ORMModel(BaseModel):
@@ -95,7 +93,6 @@ class ItemIn(BaseModel):
     brand: str = ""
     footprint: str = ""
     category: str = ""
-    value: str = ""
     params: str = ""
     specs: dict[str, str] = Field(default_factory=dict)
     quantity: int = 0
@@ -237,7 +234,6 @@ class ItemOut(BaseModel):
     brand: str
     footprint: str
     category: str
-    value: str
     params: str
     specs: dict[str, str] = Field(default_factory=dict)
     quantity: int
@@ -407,7 +403,6 @@ class LineOut(BaseModel):
     mpn: str
     brand: str
     footprint: str
-    value: str
     params: str
     product_name: str
     category: str
@@ -497,7 +492,6 @@ class AdoptOut(BaseModel):
     brand: str = ""
     footprint: str = ""
     category: str = ""
-    value: str = ""
     params: str = ""
     specs: dict[str, str] = Field(default_factory=dict)
     datasheet_url: str = ""
@@ -510,178 +504,42 @@ class AdoptOut(BaseModel):
     warning: str = ""
 
 
-def _text_list(value) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        value = re.split(r"[,，]", value)
-    if not isinstance(value, list):
-        return []
-    output: list[str] = []
-    for item in value:
-        text = str(item or "").strip()
-        if text and text not in output:
-            output.append(text)
-    return output
-
-
-class SpecFieldIn(BaseModel):
-    key: str
-    label: str
-    type: str = "text"
-    unit: str = ""
-    options: list[str] = Field(default_factory=list)
-    aliases: list[str] = Field(default_factory=list)
-    required: bool = False
-
-    @field_validator("key")
-    @classmethod
-    def key_format(cls, value: str) -> str:
-        text = value.strip().lower()
-        if _FIELD_KEY.fullmatch(text) is None:
-            raise ValueError("字段键名只能使用小写字母、数字和下划线，最长 32 位")
-        return text
-
-    @field_validator("label")
-    @classmethod
-    def label_text(cls, value: str) -> str:
-        text = value.strip()
-        if not text:
-            raise ValueError("请填写字段显示名")
-        if len(text) > 64:
-            raise ValueError("字段显示名过长")
-        return text
-
-    @field_validator("type")
-    @classmethod
-    def type_name(cls, value: str) -> str:
-        text = (value or "text").strip()
-        if text not in _FIELD_TYPES:
-            raise ValueError("字段类型只能是 text、number 或 select")
-        return text
-
-    @field_validator("unit")
-    @classmethod
-    def unit_text(cls, value: str) -> str:
-        text = (value or "").strip()
-        if len(text) > 16:
-            raise ValueError("单位过长")
-        return text
-
-    @field_validator("options", "aliases", mode="before")
-    @classmethod
-    def as_text_list(cls, value):
-        return _text_list(value)
-
-    @model_validator(mode="after")
-    def check_field(self):
-        if self.type == "select" and not self.options:
-            raise ValueError("字典字段需要至少一个选项")
-        if not self.aliases:
-            self.aliases = [self.label]
-        return self
-
-
-class SpecCategoryIn(BaseModel):
-    name: str
-    lcsc_keywords: list[str] = Field(default_factory=list)
-    fields: list[SpecFieldIn] = Field(default_factory=list)
-    sort_order: int | None = None
-
-    @field_validator("name")
-    @classmethod
-    def name_text(cls, value: str) -> str:
-        text = value.strip()
-        if not text:
-            raise ValueError("请填写类目名称")
-        if len(text) > 120:
-            raise ValueError("类目名称过长")
-        return text
-
-    @field_validator("lcsc_keywords", mode="before")
-    @classmethod
-    def keyword_list(cls, value):
-        return _text_list(value)
-
-    @model_validator(mode="after")
-    def unique_keys(self):
-        keys = [field.key for field in self.fields]
-        if len(keys) != len(set(keys)):
-            raise ValueError("同一类目的字段键名不能重复")
-        return self
-
-
-class SpecFieldOut(BaseModel):
-    key: str
-    label: str
-    type: str
-    unit: str = ""
-    options: list[str] = Field(default_factory=list)
-    aliases: list[str] = Field(default_factory=list)
-    required: bool = False
-
-
-class SpecCategoryOut(BaseModel):
-    id: int
-    name: str
-    lcsc_keywords: list[str]
-    fields: list[SpecFieldOut]
-    sort_order: int
-    created_at: datetime
-    updated_at: datetime
-
-
 class OrderLineIn(BaseModel):
     lcsc_code: str = Field(default="", max_length=64)
     mpn: str = Field(default="", max_length=255)
     name: str = Field(default="", max_length=255)
     brand: str = Field(default="", max_length=255)
     footprint: str = Field(default="", max_length=255)
-    ship_qty: int = 0
-    unit_price: float | None = None
+    ship_qty: int = Field(default=0, ge=0, le=10_000_000)
+    unit_price: float | None = Field(default=None, ge=0, le=1_000_000)
     skip: bool = False
 
-    @field_validator("lcsc_code", "mpn", "name", "brand", "footprint")
+    @field_validator('lcsc_code', 'mpn', 'name', 'brand', 'footprint')
     @classmethod
     def strip_order_text(cls, value: str) -> str:
-        return (value or "").strip()
+        return value.strip()
 
-    @field_validator("ship_qty")
+    @field_validator('unit_price')
     @classmethod
-    def ship_qty_range(cls, value: int) -> int:
-        if value < 0 or value > 10_000_000:
-            raise ValueError("发货数量不正确")
-        return value
+    def unit_price_range(cls, value):
+        return None if value is None else round(value, 6)
 
-    @field_validator("unit_price")
-    @classmethod
-    def unit_price_range(cls, value: float | None) -> float | None:
-        if value is None:
-            return None
-        if value < 0 or value > 1_000_000:
-            raise ValueError("单价不正确")
-        return round(float(value), 6)
+
+def _codes(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(code.strip().upper()[:64] for code in values if code.strip()))
 
 
 class OrderCommitIn(BaseModel):
-    order_no: str = ""
+    order_no: str = ''
     lines: list[OrderLineIn] = Field(default_factory=list, max_length=2000)
     refresh_codes: list[str] = Field(default_factory=list, max_length=2000)
 
-    @field_validator("order_no")
+    @field_validator('order_no')
     @classmethod
     def order_no_text(cls, value: str) -> str:
-        return (value or "").strip()[:128]
+        return value.strip()[:128]
 
-    @field_validator("refresh_codes")
-    @classmethod
-    def refresh_codes_text(cls, value: list[str]) -> list[str]:
-        output: list[str] = []
-        for item in value:
-            text = str(item or "").strip().upper()[:64]
-            if text and text not in output:
-                output.append(text)
-        return output
+    refresh_codes_text = field_validator('refresh_codes')(_codes)
 
 
 class OrderLineOut(BaseModel):
@@ -694,12 +552,11 @@ class OrderLineOut(BaseModel):
     brand: str
     footprint: str
     category: str
-    value: str
     ordered_qty: int
     ship_qty: int
     unit_price: float | None = None
     skip: bool
-    skip_reason: str = ""
+    skip_reason: str = ''
     action: str
     current_quantity: int = 0
 
@@ -728,21 +585,12 @@ class LcscRefreshIn(BaseModel):
     lcsc_codes: list[str] = Field(default_factory=list, max_length=2000)
     all: bool = False
 
-    @field_validator("lcsc_codes")
-    @classmethod
-    def codes_text(cls, value: list[str]) -> list[str]:
-        output: list[str] = []
-        for item in value:
-            text = str(item or "").strip().upper()[:64]
-            if text and text not in output:
-                output.append(text)
-        return output
+    codes_text = field_validator('lcsc_codes')(_codes)
 
-    @model_validator(mode="after")
+    @model_validator(mode='after')
     def one_target(self):
-        chosen = int(bool(self.item_ids)) + int(bool(self.lcsc_codes)) + int(self.all)
-        if chosen != 1:
-            raise ValueError("请指定要更新的物料")
+        if sum(map(bool, (self.item_ids, self.lcsc_codes, self.all))) != 1:
+            raise ValueError('请指定要更新的物料')
         return self
 
 

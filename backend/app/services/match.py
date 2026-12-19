@@ -29,7 +29,6 @@ class ItemSnap:
     brand: str = ""
     footprint: str = ""
     category: str = ""
-    value: str = ""
     params: str = ""
     quantity: int = 0
     box_name: str = ""
@@ -48,7 +47,6 @@ class LineSnap:
     mpn: str = ""
     brand: str = ""
     footprint: str = ""
-    value: str = ""
     params: str = ""
     product_name: str = ""
     category: str = ""
@@ -59,7 +57,6 @@ class Candidate:
     item: ItemSnap
     signals: int
     footprint_match: bool
-    value_match: bool
     categories: set[str] = field(default_factory=set)
     risks: list[str] = field(default_factory=list)
     reason: str = ""
@@ -98,25 +95,12 @@ def norm_mpn(value: str) -> str:
     return re.sub(r"\s+", "", value or "").lower()
 
 
-def norm_value(value: str) -> str:
-    text = (value or "").strip().lower()
-    text = text.replace("μ", "u").replace("µ", "u").replace("ω", "ohm").replace("Ω", "ohm")
-    text = re.sub(r"\s+", "", text)
-    text = text.replace("ohms", "ohm").replace("ohm", "")
-    return text
-
-
 def category_tags(text: str) -> set[str]:
     blob = (text or "").lower()
     return {label for label, keys in CATEGORY_RULES if any(key.lower() in blob for key in keys)}
 
 
-def local_match_lines(
-    lines: list[LineSnap],
-    items: list[ItemSnap],
-    *,
-    ai_enabled: bool,
-) -> list[MatchResult]:
+def local_match_lines(lines: list[LineSnap], items: list[ItemSnap], *, ai_enabled: bool) -> list[MatchResult]:
     results: list[MatchResult] = []
     for line in lines:
         hits = _exact_hits(line, items)
@@ -285,7 +269,6 @@ def _exact_result(line: LineSnap, hits: list[ItemSnap]) -> MatchResult:
 def _rank_candidates(line: LineSnap, items: list[ItemSnap]) -> list[Candidate]:
     exact_ids = {item.id for item in _exact_hits(line, items)}
     line_footprint = footprint_main(line.footprint)
-    line_value = norm_value(line.value)
     line_categories = category_tags(line.category) or category_tags(line.product_name)
     ranked: list[Candidate] = []
     for item in items:
@@ -293,10 +276,9 @@ def _rank_candidates(line: LineSnap, items: list[ItemSnap]) -> list[Candidate]:
             continue
         item_footprint = footprint_main(item.footprint)
         footprint_match = bool(line_footprint and item_footprint and line_footprint == item_footprint)
-        value_match = bool(line_value and norm_value(item.value) == line_value)
         item_categories = category_tags(item.category) or category_tags(item.name)
         shared = line_categories & item_categories
-        if not (footprint_match or value_match or shared):
+        if not (footprint_match or shared):
             continue
         risks: list[str] = []
         if line_footprint and item_footprint and not footprint_match:
@@ -304,16 +286,13 @@ def _rank_candidates(line: LineSnap, items: list[ItemSnap]) -> list[Candidate]:
         if line_categories and item_categories and not shared:
             risks.append("类目")
         reason_parts: list[str] = []
-        if value_match:
-            reason_parts.append(f"标称值同为 {line.value or item.value}")
         if shared:
             reason_parts.append("类目相同（" + "、".join(sorted(shared)) + "）")
         ranked.append(
             Candidate(
                 item=item,
-                signals=int(footprint_match) + int(value_match) + int(bool(shared)),
+                signals=int(footprint_match) + int(bool(shared)),
                 footprint_match=footprint_match,
-                value_match=value_match,
                 categories=shared,
                 risks=risks,
                 reason="，".join(reason_parts),
@@ -358,7 +337,6 @@ def _ai_payload(line: LineSnap, ranked: list[Candidate]) -> dict:
         "lcsc_code": line.lcsc_code,
         "mpn": line.mpn,
         "footprint": line.footprint,
-        "value": line.value,
         "category": line.category,
         "params": line.params,
         "product_name": line.product_name,
@@ -369,7 +347,6 @@ def _ai_payload(line: LineSnap, ranked: list[Candidate]) -> dict:
                 "mpn": row.item.mpn,
                 "name": row.item.name,
                 "footprint": row.item.footprint,
-                "value": row.item.value,
                 "category": row.item.category,
                 "params": row.item.params,
                 "quantity": row.item.quantity,
@@ -387,7 +364,6 @@ def _brief(item: ItemSnap, suitable: bool, reason: str, risks: list[str]) -> dic
         "mpn": item.mpn,
         "name": item.name,
         "footprint": item.footprint,
-        "value": item.value,
         "category": item.category,
         "quantity": item.quantity,
         "box_name": item.box_name,

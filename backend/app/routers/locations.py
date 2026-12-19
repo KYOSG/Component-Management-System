@@ -8,7 +8,6 @@ from app.deps import get_current_user
 from app.models import Item, ItemLocation, User
 from app.routers.items import present_item, raise_stock
 from app.schemas import ItemOut, LocationIn, LocationOut, LocationUpdate
-from app.services.spec_config import load_catalog
 from app.services.stock import StockError, add_location, delete_location, location_views, update_location_quantity
 
 router = APIRouter(tags=["locations"])
@@ -53,7 +52,7 @@ def create_location(
         raise_stock(exc)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)
 
 
 @router.put("/api/locations/{location_id}", response_model=ItemOut)
@@ -72,7 +71,7 @@ def update_location(
         raise_stock(exc)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)
 
 
 @router.delete("/api/locations/{location_id}", response_model=ItemOut)
@@ -90,4 +89,4 @@ def remove_location(
         raise_stock(exc)
     db.commit()
     db.refresh(item)
-    return present_item(db, item, load_catalog(db, user.id))
+    return present_item(db, item)

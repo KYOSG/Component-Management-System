@@ -157,7 +157,6 @@ async function adopt(row) {
       brand: row.brand || '',
       footprint: row.footprint || '',
       category: row.category || '',
-      value: row.value || '',
       params: row.params || '',
       specs: {},
       quantity: 0,
@@ -214,7 +213,7 @@ async function addAll() {
 }
 
 async function checkoutLine(row) {
-  const name = row.mpn || row.lcsc_code || row.value || '该物料'
+  const name = row.mpn || row.lcsc_code || row.product_name || '该物料'
   const reason = await reasonDialog.value.open({
     title: '单行出库',
     tip: `出库 ${row.quantity_required} 个「${name}」，会计入消耗统计。`,
@@ -352,13 +351,8 @@ onBeforeUnmount(() => {
         <el-table-column label="立创编号" width="120">
           <template #default="{ row }"><span class="mono">{{ row.lcsc_code || '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="类型 / 标称值" min-width="160">
-          <template #default="{ row }">
-            <span v-if="row.category">{{ row.category }}</span>
-            <span v-if="row.category && row.value"> · </span>
-            <span v-if="row.value">{{ row.value }}</span>
-            <span v-if="!row.category && !row.value">—</span>
-          </template>
+        <el-table-column label="品类" min-width="160">
+          <template #default="{ row }">{{ row.category || '—' }}</template>
         </el-table-column>
         <el-table-column prop="footprint" label="封装" min-width="140" show-overflow-tooltip />
         <el-table-column label="料库状态" width="110">
