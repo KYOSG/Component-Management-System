@@ -354,6 +354,9 @@ onBeforeUnmount(() => {
         <el-table-column label="品类" min-width="160">
           <template #default="{ row }">{{ row.category || '—' }}</template>
         </el-table-column>
+        <el-table-column label="物料名称" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.product_name || '—' }}</template>
+        </el-table-column>
         <el-table-column prop="footprint" label="封装" min-width="140" show-overflow-tooltip />
         <el-table-column label="料库状态" width="110">
           <template #default="{ row }">

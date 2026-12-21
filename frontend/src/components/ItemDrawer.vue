@@ -55,7 +55,9 @@ function setFields(specs) {
   fields.value = Object.entries(specs || {}).map(([key, value]) => ({ key, value }))
 }
 const locked = computed(() => form.lcsc_sync_status === 'queued' || form.lcsc_sync_status === 'running')
+const busy = computed(() => locked.value || hydrating.value)
 let lockTimer = 0
+let hydrateToken = 0
 
 function applyItem(source) {
   Object.assign(form, empty(), source || {})
@@ -97,12 +99,14 @@ watch(
       stopLockPoll()
       return
     }
+    const token = ++hydrateToken
     hydrating.value = true
     try {
       applyItem(props.item || props.draft)
       let source = props.item?.id ? props.item : props.draft || {}
       if (props.item?.id) {
         const { data } = await http.get(`/items/${props.item.id}`)
+        if (token !== hydrateToken) return
         source = data
       }
       applyItem(source)
@@ -110,9 +114,9 @@ watch(
       await nextTick()
       if (locked.value) startLockPoll()
     } catch (error) {
-      reportRequestError(error)
+      if (token === hydrateToken) reportRequestError(error)
     } finally {
-      hydrating.value = false
+      if (token === hydrateToken) hydrating.value = false
     }
   },
 )
@@ -211,7 +215,14 @@ async function save() {
     ElMessage.warning('放入物料盒时需要填写行和列')
     return
   }
-  if (hydrating.value || querying.value) return
+  if (hydrating.value) {
+    ElMessage.warning('正在加载物料数据，请稍候再保存')
+    return
+  }
+  if (querying.value) {
+    ElMessage.warning('正在查询立创资料，请稍候再保存')
+    return
+  }
   const entries = fields.value.map(({ key, value }) => [key.trim(), value])
   const specs = Object.fromEntries(entries)
   if (entries.some(([key]) => !key) || Object.keys(specs).length !== entries.length) {
@@ -309,7 +320,7 @@ onBeforeUnmount(stopLockPoll)
         <div class="muted">立创查询会填入最小起订量的单价。物料总价值 = 单价 × 总库存。</div>
       </el-form-item>
       <el-form-item label="自有库存">
-        <el-input-number v-model="form.quantity" :disabled="locked" :min="0" :step="1" />
+        <el-input-number v-model="form.quantity" :disabled="busy" :min="0" :step="1" />
         <div v-if="!form.id && (form.slot_index || (form.box_id && form.row && form.col))" class="muted">这里填写的数量记一次新入库，保存后转入目标位置。</div>
         <div v-else class="muted">改的是总库存。增加的数量记为未入库，不能低于已放入盒子和料卷的数量。</div>
       </el-form-item>
@@ -350,7 +361,7 @@ onBeforeUnmount(stopLockPoll)
     </el-form>
     <template #footer>
       <el-button @click="close">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="locked" @click="save">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="busy" @click="save">保存</el-button>
     </template>
   </el-drawer>
 </template>

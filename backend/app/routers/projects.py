@@ -96,10 +96,59 @@ def line_out(line: ProjectLine, *, include_match: bool = True) -> LineOut:
     )
 
 
+def _refresh_matched_stock(db: Session, lines: list[ProjectLine]) -> None:
+    """按当前库存刷新已匹配明细的库存快照，不重新匹配也不改动匹配结果。"""
+    item_ids = {line.matched_item_id for line in lines if line.matched_item_id}
+    if not item_ids:
+        return
+    items = {
+        item.id: item
+        for item in db.scalars(select(Item).where(Item.id.in_(item_ids))).all()
+    }
+    snapshots = place_snapshots(db, list(items))
+    changed = False
+    for line in lines:
+        item = items.get(line.matched_item_id) if line.matched_item_id else None
+        if item is None:
+            continue
+        if _sync_stock_snapshot(line, item, snapshots.get(item.id, [])):
+            changed = True
+    if changed:
+        db.commit()
+
+
+def _sync_stock_snapshot(line: ProjectLine, item: Item, places: list[dict]) -> bool:
+    try:
+        suggestions = json.loads(line.suggestions_json or "{}")
+    except json.JSONDecodeError:
+        suggestions = {}
+    if not isinstance(suggestions, dict):
+        suggestions = {}
+    quantity = item.quantity or 0
+    for key in ("exact_hits", "candidates"):
+        records = suggestions.get(key) or []
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if isinstance(record, dict) and record.get("item_id") == item.id:
+                record["quantity"] = quantity
+                record["places"] = places
+    new_json = json.dumps(suggestions, ensure_ascii=False)
+    new_status = line.match_status
+    if line.match_status in CONFIRMED_STATUSES:
+        new_status = "insufficient" if quantity < (line.quantity_required or 0) else "matched"
+    if new_json == (line.suggestions_json or "{}") and new_status == line.match_status:
+        return False
+    line.suggestions_json = new_json
+    line.match_status = new_status
+    return True
+
+
 def project_out(db: Session, project: Project) -> ProjectOut:
     lines = db.scalars(
         select(ProjectLine).where(ProjectLine.project_id == project.id).order_by(ProjectLine.line_no, ProjectLine.id)
     ).all()
+    _refresh_matched_stock(db, list(lines))
     ai_enabled = read_settings(db).ai_enabled
     return ProjectOut(
         id=project.id,
