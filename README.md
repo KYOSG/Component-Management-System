@@ -251,15 +251,6 @@ python -m pytest
 npm run build
 ```
 
-## 示例数据
-
-[backend/tests/fixtures](backend/tests/fixtures) 中提供了两份可直接上传的示例文件：
-
-| 文件 | 说明 |
-| --- | --- |
-| `BOM_V1.31_V1.31_2026-10-23.xlsx` | 立创 EDA 分组 BOM，有效物料 45 条（序号 1 至 45），文件末尾有一行空行 |
-| `树莓派_PIOC2_RP2354B系统板_PCB1_20261020_083237-立创_20261020.xls` | 立创商城报价单，采购套数为 2，含 `C105580` 和位号 `R13,R14` |
-
 ## 参与贡献
 
 欢迎通过 GitHub Issues 反馈问题或提出建议，通过 Pull Request 提交改进。

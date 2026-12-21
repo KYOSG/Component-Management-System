@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http, { reportRequestError } from '../api'
@@ -180,8 +180,25 @@ function replacementReason(row) {
   return row?.reason === '立创编号一致' ? '' : (row?.reason || '')
 }
 
+// 仅拆分表格展示，接口更新与库存操作仍以同一条 BOM 明细为准。
+const displayRows = computed(() => (project.value?.lines || []).flatMap((line) => {
+  if (!line.replacement) return [line]
+  const pending = line.match_status === 'suggested'
+  return [
+    {
+      ...line, sourceLine: line, rowClass: pending ? '' : 'bom-replaced',
+      match_status: pending ? 'not_found' : 'replaced', matched_item_id: null,
+      stock: null, locations: [], reason: '', risks: [],
+    },
+    {
+      ...line, ...line.replacement, isChild: true,
+      rowClass: pending ? 'bom-suggestion' : 'bom-accepted',
+    },
+  ]
+}))
+
 function canAdopt(row) {
-  return row.match_status === 'not_found' || row.match_status === 'suggested'
+  return row.match_status === 'not_found'
 }
 
 function canAccept(row) {
@@ -341,12 +358,17 @@ onBeforeUnmount(() => {
         :closable="false"
         style="margin-bottom: 16px"
       />
-      <el-table :data="project.lines">
+      <el-table :data="displayRows" :row-class-name="({ row }) => row.rowClass || ''">
         <el-table-column label="位号" min-width="120">
-          <template #default="{ row }">{{ row.designators || '—' }}</template>
+          <template #default="{ row }">
+            <strong v-if="row.isChild" class="replacement-label">└ {{ canAccept(row) ? '推荐替换' : '已采用' }}</strong>
+            <span v-else>{{ row.designators || '—' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="用量" min-width="150">
-          <template #default="{ row }">单板 {{ row.quantity_per_board }} / 需求 {{ row.quantity_required }}</template>
+          <template #default="{ row }">
+            <span v-if="!row.isChild">单板 {{ row.quantity_per_board }} / 需求 {{ row.quantity_required }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="立创编号" width="120">
           <template #default="{ row }"><span class="mono">{{ row.lcsc_code || '—' }}</span></template>
@@ -360,7 +382,11 @@ onBeforeUnmount(() => {
         <el-table-column prop="footprint" label="封装" min-width="140" show-overflow-tooltip />
         <el-table-column label="料库状态" width="110">
           <template #default="{ row }">
-            <el-tag v-if="MATCH_STATUS[row.match_status]" :type="MATCH_STATUS[row.match_status].type" effect="light" round>
+            <el-tag v-if="row.match_status === 'replaced'" type="info" round>已被替换</el-tag>
+            <span v-else-if="canAccept(row)" class="replacement-label">
+              {{ row.stock == null ? '库存未知' : row.stock >= row.quantity_required ? '库存充足' : '库存不足' }}
+            </span>
+            <el-tag v-else-if="MATCH_STATUS[row.match_status]" :type="MATCH_STATUS[row.match_status].type" effect="light" round>
               {{ MATCH_STATUS[row.match_status].label }}
             </el-tag>
           </template>
@@ -383,8 +409,8 @@ onBeforeUnmount(() => {
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <div class="ops">
-              <el-button size="small" @click="openCompare(row)">替换</el-button>
-              <el-button v-if="canAccept(row)" size="small" type="primary" @click="acceptSuggestion(row)">使用替换器件</el-button>
+              <el-button v-if="!row.isChild" size="small" @click="openCompare(row.sourceLine || row)">替换</el-button>
+              <el-button v-if="canAccept(row)" size="small" color="#ffab47" @click="acceptSuggestion(row)">使用替换器件</el-button>
               <el-button v-if="canAdopt(row)" size="small" type="primary" plain @click="adopt(row)">
                 {{ row.lcsc_code ? '按编号加入' : '加入物料库' }}
               </el-button>
@@ -409,6 +435,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+:deep(.bom-suggestion) {
+  --accent: #ffab47;
+  --el-table-tr-bg-color: #342b23;
+  --el-table-row-hover-bg-color: #463424;
+}
+:deep(.bom-accepted) {
+  --accent: #35e794;
+  --el-table-tr-bg-color: #19322d;
+  --el-table-row-hover-bg-color: #204138;
+}
+:deep(.bom-replaced td) {
+  color: var(--el-text-color-secondary);
+}
+:deep(.bom-suggestion td:first-child),
+:deep(.bom-accepted td:first-child) {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.replacement-label {
+  color: var(--accent);
+  white-space: nowrap;
+}
 .ops {
   display: flex;
   flex-direction: column;

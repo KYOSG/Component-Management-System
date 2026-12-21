@@ -393,7 +393,16 @@ class ProjectBrief(BaseModel):
     line_count: int
 
 
+class ReplacementOut(BaseModel):
+    lcsc_code: str
+    mpn: str
+    product_name: str
+    category: str
+    footprint: str
+
+
 class LineOut(BaseModel):
+    replacement: ReplacementOut | None = None
     id: int
     line_no: int
     designators: str

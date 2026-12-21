@@ -68,12 +68,26 @@ def line_out(line: ProjectLine, *, include_match: bool = True) -> LineOut:
             suggestions = {}
         if not isinstance(suggestions, dict):
             suggestions = {}
-    records = suggestions.get("exact_hits") or suggestions.get("candidates") or []
+    records = suggestions.get("exact_hits") or []
+    replacement = None
+    if not records and line.matched_item_id:
+        candidate = next((item for item in suggestions.get("candidates") or []
+                          if isinstance(item, dict) and item.get("item_id") == line.matched_item_id), None)
+        if candidate:
+            records = [candidate]
+            replacement = {
+                "lcsc_code": candidate.get("lcsc_code") or "",
+                "mpn": candidate.get("mpn") or "",
+                "product_name": candidate.get("name") or "",
+                "category": candidate.get("category") or "",
+                "footprint": candidate.get("footprint") or "",
+            }
     risks = suggestions.get("risks") or []
     if not isinstance(risks, list):
         risks = []
     stock = records[0].get("quantity") if records and isinstance(records[0], dict) else None
     return LineOut(
+        replacement=replacement,
         id=line.id,
         line_no=line.line_no,
         designators=line.designators or "",
