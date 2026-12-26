@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -9,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import StockEvent, StockEventGroup, User
-from app.schemas import ConsumptionPage, ConsumptionRecord, StockEventItem
+from app.schemas import ConsumptionHistoryPage, ConsumptionHistoryRecord, StockEventItem
+from app.services.stock import StockError, undo_stock
 
 router = APIRouter(prefix="/api/consumption", tags=["consumption"])
 
@@ -33,7 +35,21 @@ def _event_item(event: StockEvent) -> StockEventItem:
     )
 
 
-@router.get("", response_model=ConsumptionPage)
+@router.post("/{kind}/{record_id}/undo")
+def undo_consumption(
+    kind: Literal["group", "single"], record_id: int,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    try:
+        undo_stock(db, user.id, record_id, single=kind == "single")
+        db.commit()
+    except StockError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return {"undone": True}
+
+
+@router.get("", response_model=ConsumptionHistoryPage)
 def list_consumption(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -42,15 +58,17 @@ def list_consumption(
     q: str = "",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> ConsumptionPage:
+) -> ConsumptionHistoryPage:
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=400, detail="开始日期不能晚于结束日期")
 
     filters = [
         StockEvent.user_id == user.id,
-        StockEvent.event_type == "checkout",
+        StockEvent.event_type.in_(["checkout", "checkout_void"]),
         StockEvent.quantity_delta < 0,
     ]
+    # 搜索用于筛选记录；明细及撤销确认数量必须覆盖整组。
+    detail_filters = filters.copy()
     if start_date:
         start_at = datetime.combine(start_date, time.min, tzinfo=CST).astimezone(timezone.utc)
         filters.append(StockEvent.created_at >= start_at)
@@ -88,13 +106,15 @@ def list_consumption(
     group_ids = [int(row.rk) for row in key_rows if row.rk is not None and row.rk > 0]
     groups = {
         group.id: group
-        for group in db.scalars(select(StockEventGroup).where(StockEventGroup.id.in_(group_ids))).all()
+        for group in db.scalars(select(StockEventGroup).where(
+            StockEventGroup.id.in_(group_ids), StockEventGroup.user_id == user.id
+        )).all()
     } if group_ids else {}
 
     events = list(
         db.scalars(
             select(StockEvent)
-            .where(*filters, record_key.in_([row.rk for row in key_rows]))
+            .where(*detail_filters, record_key.in_([row.rk for row in key_rows]))
             .order_by(StockEvent.id)
         ).all()
     ) if key_rows else []
@@ -103,7 +123,7 @@ def list_consumption(
         key = event.group_id if event.group_id is not None else -event.id
         by_key.setdefault(key, []).append(event)
 
-    records: list[ConsumptionRecord] = []
+    records: list[ConsumptionHistoryRecord] = []
     for row in key_rows:
         key = int(row.rk)
         bucket = by_key.get(key, [])
@@ -112,7 +132,8 @@ def list_consumption(
         group = groups.get(key) if key > 0 else None
         if group is not None:
             records.append(
-                ConsumptionRecord(
+                ConsumptionHistoryRecord(
+                    undone=any(event.event_type == "checkout_void" for event in bucket),
                     kind="group",
                     group_id=group.id,
                     group_kind=group.kind,
@@ -129,7 +150,8 @@ def list_consumption(
         else:
             event = bucket[0]
             records.append(
-                ConsumptionRecord(
+                ConsumptionHistoryRecord(
+                    undone=event.event_type == "checkout_void",
                     kind="single",
                     group_id=None,
                     group_kind="",
@@ -143,4 +165,4 @@ def list_consumption(
                     items=[_event_item(event)],
                 )
             )
-    return ConsumptionPage(total=total, page=page, page_size=page_size, records=records)
+    return ConsumptionHistoryPage(total=total, page=page, page_size=page_size, records=records)

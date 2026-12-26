@@ -46,6 +46,45 @@ async function load() {
   }
 }
 
+const editing = ref(false)
+const editForm = ref(null)
+const fields = {
+  designators: '位号', lcsc_code: '立创编号', mpn: '厂家型号', product_name: '物料名称',
+  footprint: '封装', brand: '品牌', category: '品类', params: '参数',
+}
+
+function editProject() {
+  const { name, order_no, purchase_sets, lines } = project.value
+  editForm.value = {
+    name, order_no, purchase_sets,
+    lines: lines.map(line => ({
+      id: line.id, quantity_per_board: line.quantity_per_board,
+      ...Object.fromEntries(Object.keys(fields).map(key => [key, line[key]])),
+    })),
+  }
+  editing.value = true
+}
+
+async function saveProject() {
+  const form = editForm.value
+  if (!form.name.trim()) return ElMessage.warning('请输入项目名称')
+  if (!form.purchase_sets || form.lines.some(line => line.quantity_per_board == null)) {
+    return ElMessage.warning('请填写套数和每板用量')
+  }
+  savingSets.value = true
+  try {
+    const { data } = await http.put(`/projects/${project.value.id}`, form)
+    project.value = data
+    committedSets.value = data.purchase_sets
+    editing.value = false
+    ElMessage.success('BOM 已保存')
+  } catch (error) {
+    reportRequestError(error)
+  } finally {
+    savingSets.value = false
+  }
+}
+
 async function removeProject() {
   if (!project.value) return
   try {
@@ -318,10 +357,12 @@ onBeforeUnmount(() => {
         <el-button icon="ArrowLeft" @click="router.push('/projects')">返回列表</el-button>
         <el-button icon="Grid" @click="router.push({ path: '/map', query: { project: project.id } })">在物料盒地图中查看</el-button>
         <span class="spacer" />
+        <el-button icon="Edit" :disabled="recommending || savingSets" @click="editProject">编辑 BOM</el-button>
         <el-button type="danger" plain icon="Delete" @click="removeProject">删除</el-button>
         <el-button type="warning" plain @click="checkout">一键出库</el-button>
         <el-button type="success" plain @click="addAll">全部加入物料库</el-button>
-        <el-button type="primary" icon="Refresh" :loading="recommending" @click="rematch">重新匹配</el-button>
+        <el-button icon="Refresh" :disabled="recommending || savingSets" @click="load">重新匹配</el-button>
+        <el-button type="primary" :loading="recommending" :disabled="!project.ai_enabled || savingSets" @click="rematch">重新推荐替换</el-button>
       </div>
       <el-alert
         v-if="!project.ai_enabled"
@@ -422,7 +463,35 @@ onBeforeUnmount(() => {
         </el-table-column>
       </el-table>
     </div>
-    <ItemDrawer v-model="drawer" :draft="draft" :boxes="boxes" @saved="rematch" />
+    <el-dialog v-model="editing" title="编辑项目 BOM" width="94%" top="5vh" :close-on-click-modal="false" destroy-on-close>
+      <template v-if="editForm">
+        <el-form inline :model="editForm">
+          <el-form-item label="项目名称"><el-input v-model="editForm.name" maxlength="255" /></el-form-item>
+          <el-form-item label="配单编号"><el-input v-model="editForm.order_no" maxlength="128" /></el-form-item>
+          <el-form-item label="套数"><el-input-number v-model="editForm.purchase_sets" :min="1" :precision="0" /></el-form-item>
+        </el-form>
+        <el-table :data="editForm.lines" max-height="56vh" border>
+          <el-table-column type="index" width="55" />
+          <el-table-column label="每板用量" width="140">
+            <template #default="{ row }"><el-input-number v-model="row.quantity_per_board" :min="0" :precision="0" controls-position="right" style="width: 110px" /></template>
+          </el-table-column>
+          <el-table-column v-for="(label, key) in fields" :key="key" :label="label" min-width="165">
+            <template #default="{ row }"><el-input v-model="row[key]" :aria-label="label" /></template>
+          </el-table-column>
+          <el-table-column fixed="right" width="80">
+            <template #default="{ $index }">
+              <el-button link type="danger" :disabled="editForm.lines.length === 1" @click="editForm.lines.splice($index, 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-button style="margin-top: 12px" @click="editForm.lines.unshift({ quantity_per_board: 1 })">新增明细</el-button>
+      </template>
+      <template #footer>
+        <el-button :disabled="savingSets" @click="editing = false">取消</el-button>
+        <el-button type="primary" :loading="savingSets" @click="saveProject">保存 BOM</el-button>
+      </template>
+    </el-dialog>
+    <ItemDrawer v-model="drawer" :draft="draft" :boxes="boxes" @saved="load" />
     <CompareDialog
       v-model="compareVisible"
       :project-id="project && project.id"

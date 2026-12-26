@@ -26,8 +26,8 @@ from app.schemas import (
     OrderCommitIn,
     OrderCommitOut,
     OrderLineOut,
-    OrderLogPage,
-    OrderLogRecord,
+    OrderHistoryPage,
+    OrderHistoryRecord,
     OrderPreviewOut,
     SearchHint,
     StockEventItem,
@@ -48,6 +48,7 @@ from app.services.stock import (
     location_views,
     set_total_quantity,
     unbox_item,
+    undo_stock,
 )
 
 router = APIRouter(prefix="/api/items", tags=["items"])
@@ -359,15 +360,26 @@ def commit_order(
     )
 
 
-@router.get("/order-logs", response_model=OrderLogPage)
+@router.post("/order-logs/{group_id}/undo")
+def undo_order(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    try:
+        undo_stock(db, user.id, group_id, order=True)
+        db.commit()
+    except StockError as exc:
+        db.rollback()
+        raise_stock(exc)
+    return {"undone": True}
+
+
+@router.get("/order-logs", response_model=OrderHistoryPage)
 def list_order_logs(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     q: str = "",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> OrderLogPage:
-    filters = [StockEventGroup.user_id == user.id, StockEventGroup.kind == "order_import"]
+) -> OrderHistoryPage:
+    filters = [StockEventGroup.user_id == user.id, StockEventGroup.kind.in_(["order_import", "order_import_void"])]
     keyword = q.strip()
     if keyword:
         escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -388,22 +400,24 @@ def list_order_logs(
         ).all()
     )
     records = [_order_log_record(db, group) for group in groups]
-    return OrderLogPage(total=total, page=page, page_size=page_size, records=records)
+    return OrderHistoryPage(total=total, page=page, page_size=page_size, records=records)
 
 
-def _order_log_record(db: Session, group: StockEventGroup) -> OrderLogRecord:
+def _order_log_record(db: Session, group: StockEventGroup) -> OrderHistoryRecord:
     events = list(
         db.scalars(
-            select(StockEvent).where(StockEvent.group_id == group.id).order_by(StockEvent.id)
+            select(StockEvent).where(StockEvent.group_id == group.id, StockEvent.user_id == group.user_id)
+            .order_by(StockEvent.id)
         ).all()
     )
-    return OrderLogRecord(
+    return OrderHistoryRecord(
+        undone=group.kind == "order_import_void",
         group_id=group.id,
         order_no=group.order_no or "",
         reason=group.reason or "",
         note=group.note or "",
-        item_count=group.item_count or 0,
-        quantity_total=group.quantity_total or 0,
+        item_count=len(events),
+        quantity_total=sum(event.quantity_delta for event in events),
         created_at=group.created_at,
         items=[_event_item(event) for event in events],
     )

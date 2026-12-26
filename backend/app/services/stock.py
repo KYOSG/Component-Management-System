@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import Box, Item, ItemLocation, StockEvent, StockEventGroup, utcnow
@@ -61,6 +61,7 @@ def create_group(
 
 def finalize_group(db: Session, group: StockEventGroup) -> StockEventGroup:
     """根据挂在组上的事件统计物料数量与总流转量。"""
+    db.flush()
     rows = list(
         db.execute(
             select(func.count(StockEvent.id), func.coalesce(func.sum(StockEvent.quantity_delta), 0)).where(
@@ -218,6 +219,50 @@ def change_quantity(
         reason=reason,
         group_id=group_id,
     )
+
+
+def undo_stock(db: Session, user_id: int, record_id: int, *, order: bool = False, single: bool = False) -> None:
+    original = 'stock_in' if order else 'checkout'
+    void = 'stock_in_void' if order else 'checkout_void'
+    scope = (StockEvent.id == record_id, StockEvent.group_id.is_(None)) if single else (StockEvent.group_id == record_id,)
+    # 先条件更新取得 SQLite 写锁；校验失败时由调用方回滚，包括撤销标记。
+    changed = db.execute(
+        update(StockEvent).where(*scope, StockEvent.user_id == user_id, StockEvent.event_type == original)
+        .values(event_type=void)
+    ).rowcount
+    events = list(db.scalars(select(StockEvent).where(*scope).order_by(StockEvent.id)))
+    if not events or any(e.user_id != user_id or e.event_type != void for e in events):
+        raise StockError('记录不存在或明细不匹配', 404)
+    if not changed:
+        raise StockError('该记录已撤销', 409)
+    if changed != len(events):
+        raise StockError('记录状态不一致，无法撤销', 409)
+    if not single:
+        group = db.get(StockEventGroup, record_id)
+        kinds = {'order_import'} if order else {'checkout_batch', 'checkout_line', 'checkout_cell'}
+        if not group or group.user_id != user_id or group.kind not in kinds:
+            raise StockError('记录不存在', 404)
+        # 旧版关闭 autoflush，组汇总可能恰好漏掉最后一笔，按实际明细核对。
+        total = sum(e.quantity_delta for e in events)
+        if (group.item_count, group.quantity_total) not in {
+            (len(events), total), (len(events) - 1, total - events[-1].quantity_delta),
+        }:
+            raise StockError('记录明细不完整，无法撤销', 409)
+        if order:
+            group.kind = 'order_import_void'
+
+    totals: dict[int, int] = {}
+    for event in events:
+        if not event.item_id or (event.quantity_delta <= 0 if order else event.quantity_delta >= 0):
+            raise StockError('物料已删除或流水数量异常，无法撤销', 409)
+        totals[event.item_id] = totals.get(event.item_id, 0) - event.quantity_delta
+    for item_id, delta in totals.items():
+        item = _own_item(db, user_id, item_id)
+        if order and min(item.quantity, sum(loc.quantity for loc in locations_of(db, item))) < -delta:
+            raise StockError(f'{item.lcsc_code or item.name or item.mpn} 库存不足，无法撤销整批导入', 409)
+        note = '撤销订单导入' if order else '撤销出库'
+        change_quantity(db, user_id, item, delta, positive='undo_checkout', negative='undo_import',
+                        note=f'{note}（{"流水" if single else "记录组"} #{record_id}）')
 
 
 def checkout_location(

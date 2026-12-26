@@ -241,7 +241,9 @@ def already_imported(db: Session, user_id: int, order_no: str) -> bool:
             return True
     # 兼容旧数据：组表建立前的导入只在事件备注里留了订单号。
     found = db.scalar(
-        select(StockEvent.id).where(StockEvent.user_id == user_id, StockEvent.note == order_note(order_no)).limit(1)
+        select(StockEvent.id).where(
+            StockEvent.user_id == user_id, StockEvent.group_id.is_(None), StockEvent.note == order_note(order_no)
+        ).limit(1)
     )
     return found is not None
 

@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import http, { reportRequestError } from '../api'
+import StockUndo from '../components/StockUndo.vue'
 
 const loading = ref(false)
 const rows = ref([])
@@ -117,6 +118,9 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="备注" align="center" header-align="center" min-width="220">
         <template #default="{ row }">{{ row.note || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="110" align="center" fixed="right">
+        <template #default="{ row }"><StockUndo :row="row" order @undone="load" /></template>
       </el-table-column>
       <template #empty>
         <el-empty description="还没有订单导入记录" />

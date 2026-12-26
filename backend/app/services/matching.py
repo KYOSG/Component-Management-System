@@ -74,16 +74,34 @@ def _context(db: Session, user_id: int, project: Project):
         for line in lines
     ]
     ai = read_settings(db)
-    # 先提交，避免后面的网络请求占着 SQLite 写锁。
-    db.commit()
     return items, lines, snaps, ai
 
 
-def apply_match(db: Session, user_id: int, project: Project) -> None:
+def apply_match(db: Session, user_id: int, project: Project, *, refresh_only: bool = False) -> None:
     items, lines, snaps, ai = _context(db, user_id, project)
+    available = {item.id for item in items}
+    targets = []
+    for line, snap in zip(lines, snaps):
+        try:
+            saved = json.loads(line.suggestions_json or '{}')
+        except json.JSONDecodeError:
+            saved = {}
+        source = saved.get('source') if isinstance(saved, dict) else None
+        if line.matched_item_id in available:
+            if source == 'library' or (source == 'ai' and line.match_status in ('matched', 'insufficient')):
+                continue
+            if refresh_only and line.match_status == 'suggested':
+                continue
+        targets.append((line, snap))
+    results = local_match_lines([snap for _, snap in targets], items, ai_enabled=ai.ai_enabled and not refresh_only)
     matched_at = utcnow()
-    for line, result in zip(lines, local_match_lines(snaps, items, ai_enabled=ai.ai_enabled)):
-        _write(line, result, matched_at)
+    for (line, _), result in zip(targets, results):
+        if refresh_only and not result.matched_item_id and not line.matched_item_id and line.match_status in ('', 'not_found') and line.suggestions_json:
+            continue
+        if (line.match_status, line.matched_item_id, line.suggestions_json) != (
+            result.status, result.matched_item_id, json.dumps(result.suggestions, ensure_ascii=False)
+        ):
+            _write(line, result, matched_at)
     db.commit()
 
 

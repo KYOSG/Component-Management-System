@@ -424,8 +424,24 @@ class LineOut(BaseModel):
     matched_at: datetime | None = None
 
 
+class ProjectLineEdit(BaseModel):
+    id: int | None = None
+    designators: str = ''
+    quantity_per_board: int = Field(ge=0, le=2147483647)
+    lcsc_code: str = Field('', max_length=64)
+    mpn: str = Field('', max_length=255)
+    brand: str = Field('', max_length=255)
+    footprint: str = Field('', max_length=255)
+    params: str = ''
+    product_name: str = Field('', max_length=255)
+    category: str = Field('', max_length=255)
+
+
 class ProjectUpdate(BaseModel):
-    purchase_sets: int
+    name: str | None = Field(None, max_length=255, pattern=r'\S')
+    order_no: str | None = Field(None, max_length=128)
+    lines: list[ProjectLineEdit] | None = Field(None, min_length=1)
+    purchase_sets: int = Field(le=2147483647)
 
     @field_validator("purchase_sets")
     @classmethod
@@ -615,3 +631,19 @@ class LcscRefreshStatusOut(BaseModel):
     queued: int = 0
     running: int = 0
     failed: int = 0
+
+
+class OrderHistoryRecord(OrderLogRecord):
+    undone: bool
+
+
+class OrderHistoryPage(OrderLogPage):
+    records: list[OrderHistoryRecord]
+
+
+class ConsumptionHistoryRecord(ConsumptionRecord):
+    undone: bool
+
+
+class ConsumptionHistoryPage(ConsumptionPage):
+    records: list[ConsumptionHistoryRecord]

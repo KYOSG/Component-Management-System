@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import http, { reportRequestError } from '../api'
+import StockUndo from '../components/StockUndo.vue'
 
 const loading = ref(false)
 const rows = ref([])
@@ -178,6 +179,9 @@ onMounted(load)
           </template>
           <span v-else class="muted">手动出库</span>
         </template>
+      </el-table-column>
+      <el-table-column label="操作" width="110" align="center" fixed="right">
+        <template #default="{ row }"><StockUndo :row="row" @undone="load" /></template>
       </el-table-column>
       <template #empty>
         <el-empty description="还没有出库记录" />

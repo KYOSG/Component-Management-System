@@ -317,7 +317,9 @@ def list_projects(user: User = Depends(get_current_user), db: Session = Depends(
 
 @router.get("/{project_id}", response_model=ProjectOut)
 def get_project(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> ProjectOut:
-    return project_out(db, _own_project(db, user, project_id))
+    project = _own_project(db, user, project_id)
+    apply_match(db, user.id, project, refresh_only=True)
+    return project_out(db, project)
 
 
 @router.delete("/{project_id}")
@@ -387,9 +389,36 @@ def update_project(
     db: Session = Depends(get_db),
 ) -> ProjectOut:
     project = _own_project(db, user, project_id)
+    if body.lines is not None:
+        existing = {line.id: line for line in project.lines}
+        ids = [row.id for row in body.lines if row.id is not None]
+        if len(ids) != len(set(ids)) or not set(ids).issubset(existing):
+            raise HTTPException(status_code=409, detail='BOM 明细重复或已变更，请刷新后重试')
+        for number, row in enumerate(body.lines, 1):
+            if row.id is None:
+                if not any(value.strip() for value in (row.lcsc_code, row.mpn, row.product_name, row.params)):
+                    raise HTTPException(status_code=400, detail=f'第 {number} 行缺少物料信息')
+                line = ProjectLine(project_id=project.id)
+                db.add(line)
+            else:
+                line = existing.pop(row.id)
+            line.line_no = number
+            for field, value in row.model_dump(exclude={'id'}).items():
+                if field not in ('designators', 'quantity_per_board') and getattr(line, field) != value:
+                    line.matched_item_id = None
+                    line.match_status = ''
+                    line.suggestions_json = ''
+                setattr(line, field, value)
+        for line in existing.values():
+            db.delete(line)
+        db.flush()
+        db.expire(project, ['lines'])
+    if body.name is not None:
+        project.name = body.name.strip()
+    if body.order_no is not None:
+        project.order_no = body.order_no.strip()
     project.purchase_sets = body.purchase_sets
-    apply_match(db, user.id, project)
-    db.commit()
+    apply_match(db, user.id, project, refresh_only=True)
     return project_out(db, project)
 
 
