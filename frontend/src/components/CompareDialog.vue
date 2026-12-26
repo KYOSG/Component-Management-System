@@ -82,7 +82,7 @@ const stockChips = computed(() => chips(picked.value))
 
 const place = computed(() => {
   const locs = picked.value?.locations || []
-  if (!locs.length) return '未入盒'
+  if (!locs.length) return '未分配'
   return locs.map((loc) => placeText(loc)).join('；')
 })
 

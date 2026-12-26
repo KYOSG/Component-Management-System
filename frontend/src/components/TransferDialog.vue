@@ -99,7 +99,7 @@ async function submit() {
       </el-form-item>
       <el-form-item label="目标">
         <el-radio-group v-model="form.to_type">
-          <el-radio value="unboxed">未入库</el-radio>
+          <el-radio value="unboxed">未分配</el-radio>
           <el-radio value="box_cell">格子</el-radio>
           <el-radio value="tape_reel">料卷</el-radio>
         </el-radio-group>

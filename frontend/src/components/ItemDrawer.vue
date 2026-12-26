@@ -322,7 +322,7 @@ onBeforeUnmount(stopLockPoll)
       <el-form-item label="自有库存">
         <el-input-number v-model="form.quantity" :disabled="busy" :min="0" :step="1" />
         <div v-if="!form.id && (form.slot_index || (form.box_id && form.row && form.col))" class="muted">这里填写的数量记一次新入库，保存后转入目标位置。</div>
-        <div v-else class="muted">改的是总库存。增加的数量记为未入库，不能低于已放入盒子和料卷的数量。</div>
+        <div v-else class="muted">改的是总库存。增加的数量记为未分配，不能低于已放入盒子和料卷的数量。</div>
       </el-form-item>
       <el-form-item label="低库存阈值">
         <el-input-number v-model="form.min_stock" :disabled="locked" :min="0" :step="1" :precision="0" :value-on-clear="0" />
@@ -337,7 +337,7 @@ onBeforeUnmount(stopLockPoll)
         <div class="muted">保存时先按上面的自有库存记一次新入库，再转入这个料卷槽。</div>
       </el-form-item>
       <el-form-item v-if="!form.id && !form.slot_index" label="物料盒">
-        <el-select v-model="form.box_id" :disabled="locked" clearable placeholder="先放在未入库" style="width: 100%" @change="onBoxChange">
+        <el-select v-model="form.box_id" :disabled="locked" clearable placeholder="未分配" style="width: 100%" @change="onBoxChange">
           <el-option v-for="box in gridBoxes" :key="box.id" :label="`${box.name}（${box.rows} 行 × ${box.cols} 列）`" :value="box.id" />
         </el-select>
       </el-form-item>

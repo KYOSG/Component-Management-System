@@ -60,7 +60,7 @@ const placeableLocations = computed(() => {
     rows.push({
       location_id: item.location_id,
       quantity: item.location_quantity,
-      label: `未入库 · ${itemLabel(item)} · 库存 ${item.location_quantity}`,
+      label: `未分配 · ${itemLabel(item)} · 库存 ${item.location_quantity}`,
     })
   }
   for (const box of mapData.value.boxes || []) {
@@ -180,7 +180,7 @@ async function saveBox() {
 
 async function removeBox(box) {
   try {
-    await ElMessageBox.confirm('删除后，盒内物料会变为未入盒，物料本身仍保留。', '删除物料盒', { type: 'warning' })
+    await ElMessageBox.confirm('删除后，盒内物料会变为未分配，物料本身仍保留。', '删除物料盒', { type: 'warning' })
   } catch {
     return
   }
@@ -521,7 +521,7 @@ onMounted(async () => {
       <section class="page-card">
         <div class="card-head">
           <div>
-            <h3>未入库</h3>
+            <h3>未分配</h3>
             <p>还没放进物料盒的物料，点「流转」放进盒子。</p>
           </div>
         </div>
@@ -546,7 +546,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty description="没有未入库物料" />
+            <el-empty description="没有未分配物料" />
           </template>
         </el-table>
       </section>

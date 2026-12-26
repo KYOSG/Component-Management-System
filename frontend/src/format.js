@@ -21,7 +21,7 @@ export function formatDate(value) {
 }
 
 export function cellText(row, col) {
-  if (!row || !col) return '未入盒'
+  if (!row || !col) return '未分配'
   return `${row}-${col}`
 }
 
@@ -33,14 +33,14 @@ export function money(value) {
 }
 
 export function placeText(loc) {
-  if (!loc) return '未入库'
+  if (!loc) return '未分配'
   const qty = loc.quantity ?? 0
   if (loc.location_type === 'tape_reel') {
     const label = loc.slot_index ? `卷${loc.slot_index}` : (loc.reel_label || '料卷')
     return `${loc.box_name || '料卷盒'} ${label} × ${qty}`
   }
   if (loc.location_type === 'box_cell') return `${loc.box_name || '物料盒'} ${loc.row}-${loc.col} × ${qty}`
-  return `未入库 × ${qty}`
+  return `未分配 × ${qty}`
 }
 
 export function itemPayload(item, extra = {}) {

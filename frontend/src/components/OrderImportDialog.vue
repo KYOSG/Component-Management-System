@@ -219,7 +219,7 @@ function close() {
           <span>发货合计 <strong>{{ preview.ship_total }}</strong></span>
           <span>新建 {{ preview.create_count }} · 追加 {{ preview.stock_count }} · 跳过 {{ preview.skip_count }}</span>
         </div>
-        <p class="order-note">已有物料只按发货数量增加库存。新建物料会写入订单里的型号、封装和单价，品类和物料描述可通过立创查询补充。数量先记在未入库，之后可以再放入物料盒。发货数量和订购数量不一致时会标出。勾选明细后可以批量查询立创资料，查询在后台进行，可以先入库。</p>
+        <p class="order-note">已有物料只按发货数量增加库存。新建物料会写入订单里的型号、封装和单价，品类和物料描述可通过立创查询补充。数量先记为未分配，之后可以再放入物料盒。发货数量和订购数量不一致时会标出。勾选明细后可以批量查询立创资料，查询在后台进行，可以先入库。</p>
         <el-table :data="preview.lines" :row-class-name="rowClass" height="460" table-layout="auto" @selection-change="onSelect">
           <el-table-column type="selection" width="42" align="center" :selectable="canRefresh" />
           <el-table-column prop="line_no" label="序号" width="64" align="center" />

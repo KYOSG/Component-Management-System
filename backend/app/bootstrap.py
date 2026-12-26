@@ -73,11 +73,24 @@ def ensure_stock_event_columns(bind) -> None:
             connection.exec_driver_sql("ALTER TABLE stock_events ADD COLUMN reason VARCHAR(255) NOT NULL DEFAULT ''")
 
 
+def ensure_unassigned_locations(session_factory) -> None:
+    """旧库中只有总库存、没有存放位置的数量，补记为未分配。"""
+    from app.services.stock import adopt_all_unassigned
+
+    db = session_factory()
+    try:
+        adopt_all_unassigned(db)
+        db.commit()
+    finally:
+        db.close()
+
+
 def prepare_connection(bind, session_factory, url: str) -> None:
     ensure_sqlite_directory(url)
     Base.metadata.create_all(bind)
     ensure_item_sync_columns(bind)
     ensure_stock_event_columns(bind)
+    ensure_unassigned_locations(session_factory)
     _seed_admin(session_factory)
     from app.services.images import cache_remote_item_images
     from app.services.system_config import ensure_settings

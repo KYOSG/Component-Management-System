@@ -33,6 +33,32 @@ def sync_quantity(db: Session, item: Item) -> None:
     item.updated_at = utcnow()
 
 
+def adopt_unassigned(db: Session, item: Item) -> None:
+    """旧数据可能只有总库存、没有存放位置。改动库存前把差额记为未分配，否则重新汇总时会丢失。"""
+    db.flush()
+    recorded = db.scalar(select(Item.quantity).where(Item.id == item.id)) or 0
+    located = db.scalar(
+        select(func.coalesce(func.sum(ItemLocation.quantity), 0)).where(ItemLocation.item_id == item.id)
+    )
+    missing = recorded - int(located or 0)
+    if missing <= 0:
+        return
+    loc = _ensure_unboxed(db, item)
+    loc.quantity = (loc.quantity or 0) + missing
+    loc.updated_at = utcnow()
+    db.flush()
+
+
+def adopt_all_unassigned(db: Session) -> None:
+    located = (
+        select(func.coalesce(func.sum(ItemLocation.quantity), 0))
+        .where(ItemLocation.item_id == Item.id)
+        .scalar_subquery()
+    )
+    for item in db.scalars(select(Item).where(Item.quantity > located)).all():
+        adopt_unassigned(db, item)
+
+
 def create_group(
     db: Session,
     user_id: int,
@@ -158,6 +184,7 @@ def place_snapshots(db: Session, item_ids: list[int]) -> dict[int, list[dict]]:
 def set_total_quantity(db: Session, user_id: int, item: Item, new_qty: int) -> None:
     if new_qty < 0:
         raise StockError("库存不能为负数")
+    adopt_unassigned(db, item)
     locs = locations_of(db, item)
     placed = sum((loc.quantity or 0) for loc in locs if loc.location_type != "unboxed")
     if new_qty < placed:
@@ -199,6 +226,7 @@ def change_quantity(
 ) -> None:
     if delta == 0:
         return
+    adopt_unassigned(db, item)
     if delta > 0:
         loc = _ensure_unboxed(db, item)
         loc.quantity = (loc.quantity or 0) + delta
@@ -258,6 +286,7 @@ def undo_stock(db: Session, user_id: int, record_id: int, *, order: bool = False
         totals[event.item_id] = totals.get(event.item_id, 0) - event.quantity_delta
     for item_id, delta in totals.items():
         item = _own_item(db, user_id, item_id)
+        adopt_unassigned(db, item)
         if order and min(item.quantity, sum(loc.quantity for loc in locations_of(db, item))) < -delta:
             raise StockError(f'{item.lcsc_code or item.name or item.mpn} 库存不足，无法撤销整批导入', 409)
         note = '撤销订单导入' if order else '撤销出库'
@@ -282,6 +311,7 @@ def checkout_location(
         raise StockError("出库数量需要大于 0")
     if amount > (location.quantity or 0):
         raise StockError("出库数量超过该位置的库存")
+    adopt_unassigned(db, item)
     location.quantity = (location.quantity or 0) - amount
     location.updated_at = utcnow()
     db.flush()
@@ -301,6 +331,7 @@ def checkout_location(
 
 
 def unbox_item(db: Session, item: Item) -> None:
+    adopt_unassigned(db, item)
     locs = locations_of(db, item)
     moved = 0
     unboxed = None
@@ -331,6 +362,7 @@ def release_box(db: Session, box: Box) -> None:
         item = db.get(Item, item_id)
         if item is None:
             continue
+        adopt_unassigned(db, item)
         moved = 0
         for loc in group:
             moved += loc.quantity or 0
@@ -340,6 +372,7 @@ def release_box(db: Session, box: Box) -> None:
             unboxed = _ensure_unboxed(db, item)
             unboxed.quantity = (unboxed.quantity or 0) + moved
             unboxed.updated_at = utcnow()
+            db.flush()
         sync_quantity(db, item)
 
 
@@ -358,6 +391,7 @@ def add_location(
 ) -> ItemLocation:
     if quantity < 0:
         raise StockError("数量不能为负数")
+    adopt_unassigned(db, item)
     loc = _resolve_target(
         db,
         user_id,
@@ -382,6 +416,7 @@ def update_location_quantity(db: Session, user_id: int, loc: ItemLocation, quant
     if quantity < 0:
         raise StockError("数量不能为负数")
     item = _own_item(db, user_id, loc.item_id)
+    adopt_unassigned(db, item)
     delta = quantity - (loc.quantity or 0)
     loc.quantity = quantity
     loc.updated_at = utcnow()
@@ -397,7 +432,7 @@ def delete_location(db: Session, user_id: int, loc: ItemLocation) -> Item:
         raise StockError("请先把该位置的数量流转或出库，再删除")
     item = _own_item(db, user_id, loc.item_id)
     db.delete(loc)
-    db.flush()
+    adopt_unassigned(db, item)
     sync_quantity(db, item)
     return item
 
@@ -422,6 +457,7 @@ def transfer(
     if quantity > (source.quantity or 0):
         raise StockError("流转数量超过该位置的库存")
     item = _own_item(db, user_id, source.item_id)
+    adopt_unassigned(db, item)
     target = _resolve_target(
         db,
         user_id,

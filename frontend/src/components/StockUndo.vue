@@ -15,7 +15,7 @@ async function undo() {
   const title = order ? '撤销导入' : '撤销出库'
   const message = order
     ? `将从当前库存扣回本次导入的 ${row.quantity_total} 个物料，保留新建的物料资料。任一物料库存不足将取消整批操作。`
-    : `将整条记录消耗的 ${row.quantity} 个物料补回未装盒库存，不恢复原存放位置。`
+    : `将整条记录消耗的 ${row.quantity} 个物料补回未分配库存，不恢复原存放位置。`
   const path = order
     ? `/items/order-logs/${row.group_id}/undo`
     : `/consumption/${row.kind}/${row.group_id ?? row.items[0].id}/undo`

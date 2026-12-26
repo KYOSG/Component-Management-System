@@ -217,7 +217,7 @@ def list_items(
 
 def _place_label(place: LocationOut) -> str:
     if place.location_type == "unboxed":
-        where = "未入盒"
+        where = "未分配"
     elif place.location_type == "tape_reel":
         where = f"{place.box_name or '料卷盒'} {place.reel_label or place.slot_index or ''}".strip()
     else:

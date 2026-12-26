@@ -38,7 +38,7 @@ def _place_text(place: dict) -> str:
         return f"{box} {label}（库存 {quantity}）"
     if place.get("box_name") and place.get("row") and place.get("col"):
         return f"{place['box_name']} {place['row']}-{place['col']}（库存 {quantity}）"
-    return f"未入盒（库存 {quantity}）"
+    return f"未分配（库存 {quantity}）"
 
 
 def _location(record: dict) -> str:
@@ -48,7 +48,7 @@ def _location(record: dict) -> str:
     if record.get("box_name") and record.get("row") and record.get("col"):
         place = f"{record['box_name']} {record['row']}-{record['col']}"
     else:
-        place = "未入盒"
+        place = "未分配"
     return f"{place}（库存 {record.get('quantity', 0)}）"
 
 
